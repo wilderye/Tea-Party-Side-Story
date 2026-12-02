@@ -53,7 +53,7 @@ window.captured=[];window.capturedPrompts=[];
 const runtime=window.runtime=createPlayRuntime(()=>ctx,settings,history,{loadRegex:async()=>engine,
 onSaveError:message=>{(window.saveErrors??=[]).push(message);},
 prepareRequest:async request=>{window.captured.push(request.environment);window.capturedPrompts.push(request.prompt);const identity={userName:ctx.name1,userAvatar:persona.user_avatar};await request.onPersonaResolved?.(identity);return{context:identity,send:({onText,signal})=>new Promise((resolve,reject)=>{
-window.emitGeneration=onText;window.finishGeneration=resolve;
+window.emitGeneration=onText;window.finishGeneration=resolve;window.failGeneration=reject;
 signal.addEventListener('abort',()=>reject(signal.reason),{once:true});})}}});
 if(!files.has(PLAY_HISTORY_INDEX)){
 const seed=async(character,text,offset)=>{const startedAt=new Date(Date.UTC(2026,0,1,0,0,offset)).toISOString();

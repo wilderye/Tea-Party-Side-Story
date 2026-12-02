@@ -555,7 +555,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         const multipleActive = jobs.filter(job => activePhases.has(job.phase)).length > 1;
         for (const [id, view] of views) {
             const round = records.get(id)?.round, own = canWrite() && round?.characterId === selected?.id;
-            const result = round && selectedResult(round), job = jobs.find(job => job.resultId === result?.id) ?? { phase: 'idle' };
+            const result = round && selectedResult(round), job = result ? playground.getState(result.id) : { phase: 'idle' };
             view.stop.hidden = !result || !showPlayReplyStop(job, multipleActive);
             view.stop.dataset.resultId = job.resultId ?? '';
             view.edit.hidden = !canEditPrompt(round) || isEditing(id, 'user');

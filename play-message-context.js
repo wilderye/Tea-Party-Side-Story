@@ -20,6 +20,10 @@ export function playMessageIsPending(message, jobs = [], pending = []) {
         || jobs.some(job => playJobCanStop(job) && job.messageId === message.id));
 }
 
+export function playPendingOperationsForAction(action, pending = []) {
+    return ['edit', 'again'].includes(action) ? pending.filter(operation => operation.saving !== false) : pending;
+}
+
 export function getPlayActionPermission(action, { chat, round, message, messageId, result, resultId, role = 'assistant',
     isLast, chatMode = false, jobs = [], pending = [] } = {}) {
     if (round) {
@@ -39,7 +43,7 @@ export function getPlayActionPermission(action, { chat, round, message, messageI
     isLast ??= !message || messages.at(-1)?.id === message.id;
     const blocked = (code, text) => ({ available: false, code, message: text });
     const busy = text => blocked('busy', text);
-    pending = ['send', 'reply'].includes(action) ? [] : action === 'edit' ? pending.filter(operation => operation.saving !== false) : pending;
+    pending = ['send', 'reply'].includes(action) ? [] : playPendingOperationsForAction(action, pending);
     const resultPending = playResultIsPending(result, jobs, pending);
     const messagePending = playMessageIsPending(message, jobs, pending);
     if (action === 'reply') {

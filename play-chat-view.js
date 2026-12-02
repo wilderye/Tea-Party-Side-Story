@@ -1025,7 +1025,7 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
         for (const node of content.querySelectorAll('.play-assistant-message')) {
             const message = chat?.messages.find(message => message.id === node.dataset.messageId);
             const stop = node.querySelector('.play-stop');
-            if (message && stop) stop.hidden = !showPlayReplyStop(jobs.find(job => job.resultId === currentResult(message).id), !!editingSession() || multiple);
+            if (message && stop) stop.hidden = !showPlayReplyStop(playground.getState(currentResult(message).id), !!editingSession() || multiple);
         }
     }
     const changedMessages = new Set();

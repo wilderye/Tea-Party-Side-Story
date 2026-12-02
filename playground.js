@@ -1,7 +1,7 @@
 import { createPlaySession } from './play-session.js';
 import { PlayHistoryError, readPlayContext, readPlayOrigin, readPlayReasoning, playCurrentMessages, playStartRound } from './play-history.js';
 import { playContinuationError, readPlayRetrySettings } from './play-settings.js';
-import { getPlayActionPermission, playResultIsPending, playRequestMessages, playUserIdentity } from './play-message-context.js';
+import { getPlayActionPermission, playResultIsPending, playPendingOperationsForAction, playRequestMessages, playUserIdentity } from './play-message-context.js';
 import { createPlayFavoriteOperations } from './play-favorite-operations.js';
 
 export class PlaygroundError extends Error {
@@ -137,7 +137,7 @@ export function createPlayground({ history, captureEnvironment, isCurrent, prepa
     function availability({ resultId, chatId, action = 'send', chatMode = false } = {}) {
         if (!enabled()) return { available: false, code: 'disabled', message: '插件已停用' };
         const active = [...jobs.values()].filter(job => !job.closed).map(readJob);
-        if (resultId && playResultIsPending({ id: resultId }, active, session.pendingOperations())) {
+        if (resultId && playResultIsPending({ id: resultId }, active, playPendingOperationsForAction(action, session.pendingOperations()))) {
             return { available: false, code: 'busy', message: '这份回复正在生成或保存，请先等待或停止' };
         }
         if (chatId) {
@@ -169,8 +169,9 @@ export function createPlayground({ history, captureEnvironment, isCurrent, prepa
     async function start({ roundId, replaceResultId, continueResultId, characterId, character, prompt, origin,
         chatMode = false, operation, messageId, expectedRevision }) {
         operation ??= continueResultId ? 'continue' : replaceResultId ? 'regenerate' : roundId ? 'another' : 'send';
-        const available = availability({ resultId: replaceResultId || continueResultId,
-            ...(operation === 'reply' || chatMode && operation === 'send' ? { chatId: roundId, action: operation, chatMode } : {}) });
+        const action = operation === 'regenerate' ? 'again' : operation;
+        const available = availability({ resultId: replaceResultId || continueResultId, action,
+            ...(operation === 'reply' || chatMode && operation === 'send' ? { chatId: roundId, chatMode } : {}) });
         if (!available.available) throw new PlaygroundError(available.code, available.message);
         if (!roundId && (typeof prompt !== 'string' || !prompt.trim())) throw new PlaygroundError('empty_prompt', '请先输入小剧场提示词');
         // Synchronous capture: later settings changes do not change this request.
@@ -223,9 +224,12 @@ export function createPlayground({ history, captureEnvironment, isCurrent, prepa
                 }
                 if (operation !== 'send' && target) messageId ??= target.id;
                 if (operation !== 'reply') job.messageId = messageId ?? job.messageId;
-                assertAction(operation === 'regenerate' ? 'again' : operation,
+                assertAction(action,
                     { chat: current, message: target, chatMode, resultId: continueResultId ?? replaceResultId, isLast: !target || target === current.messages.at(-1) },
                     [...jobs.values()].filter(other => !other.closed && other !== job).map(readJob));
+                if (operation === 'regenerate' && playResultIsPending({ id: replaceResultId }, [], session.pendingOperations(roundId))) {
+                    await abortable(() => session.flush(roundId), job.controller.signal);
+                }
                 if (continueResultId) {
                     const target = current.messages.flatMap(message => message.results ?? []).find(result => result.id === continueResultId);
                     baseText = target.text; continueExtra = readPlayReasoning(target.extra ?? {});

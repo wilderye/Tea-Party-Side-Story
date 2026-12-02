@@ -117,18 +117,90 @@ async function verifySending(page, url, route) {
     assert.deepEqual(await page.evaluate(() => ctx.chat), [{ mes: '原聊天', is_user: false }]);
     if (process.env.TEA_QA_DIR) await page.screenshot({ path: path.join(process.env.TEA_QA_DIR, `send-${route}-${page.viewportSize().width}.png`) });
 }
+async function verifyRegeneration(page, url, route) {
+    const id = await setup(page, url, route);
+    const item = route === 'record' ? record(page, id) : branch(page).locator('.play-assistant-message').first();
+    const again = button(item, '重新生成');
+    await again.click(); await page.waitForFunction(() => typeof finishGeneration === 'function');
+    await page.evaluate(() => { window.failSave = true; emitGeneration('网络中断前的片段'); failGeneration(new TypeError('NetworkError when attempting to fetch resource.')); });
+    await page.waitForFunction(() => saveErrors.length === 1 && runtime.getStates().length === 0); await settle(page);
+    assert.equal(await again.isDisabled(), false);
+    const failed = await page.evaluate(id => runtime.session.currentRound(id), id);
+    const requests = await page.evaluate(() => captured.length);
+    await again.click(); await page.waitForFunction(() => saveErrors.length === 2 && runtime.getStates().length === 0); await settle(page);
+    assert.equal(await again.isDisabled(), false);
+    assert.equal(await page.evaluate(() => captured.length), requests);
+    assert.deepEqual(await page.evaluate(id => runtime.session.currentRound(id), id), failed);
+    await page.evaluate(() => { window.failSave = false; window.holdSave = true; window.resumeSave = null; });
+    await again.click(); await page.waitForFunction(() => typeof resumeSave === 'function'); await settle(page);
+    assert.equal(await again.isDisabled(), true);
+    assert.equal(await page.evaluate(() => captured.length), requests);
+    assert.deepEqual(await page.evaluate(id => runtime.session.currentRound(id), id), failed);
+    await page.evaluate(() => { window.holdSave = false; resumeSave(); });
+    await page.waitForFunction(count => captured.length === count + 1, requests);
+    await page.evaluate(() => finishGeneration('补存恢复后的生成正文'));
+    await page.waitForFunction(() => runtime.getStates().length === 0 && !runtime.session.hasUnsaved()); await settle(page);
+    assert.equal(await again.isDisabled(), false);
+    await item.getByText('补存恢复后的生成正文', { exact: true }).waitFor();
+    const saved = await page.evaluate(id => testHistory.getRound(id), id);
+    assert.equal(saved.results.length, failed.results.length);
+    assert.equal(saved.results[0].text, '补存恢复后的生成正文');
+    assert.deepEqual(await page.evaluate(() => ctx.chat), [{ mes: '原聊天', is_user: false }]);
+    if (process.env.TEA_QA_DIR) await page.screenshot({ path: path.join(process.env.TEA_QA_DIR, `regenerate-${route}-${page.viewportSize().width}.png`) });
+}
+async function verifyRegenerationStop(page, url, route) {
+    const id = await setup(page, url, route);
+    const item = route === 'record' ? record(page, id) : branch(page).locator('.play-assistant-message').first();
+    const again = button(item, '重新生成');
+    await again.click(); await page.waitForFunction(() => typeof finishGeneration === 'function');
+    await page.evaluate(() => { window.failSave = true; emitGeneration('停止前尚未保存的片段'); failGeneration(new TypeError('模拟网络断开')); });
+    await page.waitForFunction(() => saveErrors.length === 1 && runtime.getStates().length === 0); await settle(page);
+    const failed = await page.evaluate(id => runtime.session.currentRound(id), id);
+    await page.evaluate(() => {
+        window.failSave = false;
+        window.previousGeneration = finishGeneration;
+        window.parallelTask = runtime.send({ prompt: '另一项并行生成' });
+        parallelTask.catch(() => {});
+    });
+    await page.waitForFunction(() => finishGeneration !== previousGeneration && runtime.getStates().some(job => job.phase === 'generating'));
+    const parallelId = await page.evaluate(() => runtime.getStates()[0].resultId);
+    const requests = await page.evaluate(() => captured.length);
+    await page.evaluate(() => { window.finishParallel = finishGeneration; window.holdSave = true; window.resumeSave = null; });
+    await again.click(); await page.waitForFunction(() => typeof resumeSave === 'function'); await settle(page);
+    assert.equal(await again.isDisabled(), true);
+    assert.equal(await button(item, '停止这份回复').isVisible(), true);
+    if (process.env.TEA_QA_DIR) await page.screenshot({ path: path.join(process.env.TEA_QA_DIR, `regenerate-stop-${route}-${page.viewportSize().width}.png`) });
+    await button(item, '停止这份回复').click();
+    await page.waitForFunction(id => runtime.getStates().length === 1 && runtime.getStates()[0].resultId === id, parallelId);
+    assert.equal(await page.evaluate(() => runtime.getStates()[0].phase), 'generating');
+    assert.equal(await page.evaluate(() => captured.length), requests);
+    assert.deepEqual(await page.evaluate(id => runtime.session.currentRound(id), id), failed);
+    await page.evaluate(async id => { window.holdSave = false; resumeSave(); await runtime.session.flush(id); }, id);
+    await settle(page);
+    assert.equal(await again.isDisabled(), false);
+    assert.equal(await button(item, '停止这份回复').count(), 0);
+    assert.equal(await page.evaluate(() => captured.length), requests);
+    assert.deepEqual(await page.evaluate(id => testHistory.getRound(id), id), failed);
+    assert.equal(await page.evaluate(() => runtime.getStates()[0].resultId), parallelId);
+    await page.evaluate(async () => { finishParallel('另一项并行生成正常完成'); await parallelTask; });
+    await page.waitForFunction(() => runtime.getStates().length === 0 && !runtime.session.hasUnsaved());
+    assert.deepEqual(await page.evaluate(() => ctx.chat), [{ mes: '原聊天', is_user: false }]);
+}
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     if (process.env.TEA_QA_DIR) await fs.mkdir(process.env.TEA_QA_DIR, { recursive: true });
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
     try {
         for (const viewport of [{ width: 1332, height: 896 }, { width: 390, height: 844 }, { width: 320, height: 740 }]) {
-            for (const route of ['record', 'chat']) for (const flow of ['user', 'assistant', 'send']) {
+            for (const route of ['record', 'chat']) for (const flow of ['user', 'assistant', 'send', 'regenerate', 'regenerate-stop']) {
                 const context = await browser.newContext({ viewport, hasTouch: true }), page = await context.newPage(), errors = [];
                 page.on('pageerror', error => errors.push(error.message));
                 try {
                     const url = `http://127.0.0.1:${server.address().port}/`;
-                    if (flow === 'send') await verifySending(page, url, route); else await verifyEditing(page, url, route, flow);
+                    if (flow === 'send') await verifySending(page, url, route);
+                    else if (flow === 'regenerate') await verifyRegeneration(page, url, route);
+                    else if (flow === 'regenerate-stop') await verifyRegenerationStop(page, url, route);
+                    else await verifyEditing(page, url, route, flow);
                     assert.deepEqual(errors, []); assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(), 0);
                     console.log(JSON.stringify({ viewport, route, flow, passed: true }));
                 } catch (error) { console.error(JSON.stringify({errors, body: await panel(page).innerText()})); throw error; } finally { await context.close(); }
