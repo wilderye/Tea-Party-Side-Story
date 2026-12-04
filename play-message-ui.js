@@ -181,11 +181,13 @@ export function createPlayResultMenu() {
     return { toggle, close };
 }
 
+const retryReasonLabels = { rateLimit: ' 429', http500: ' 500', http503: ' 503', empty: '空内容' };
+
 /** Keep notices in the reply body, using the existing playground behavior. */
 export function renderPlayReply(output, result, { displayText, job, error, anchor, tools, editing = false, name = result.context?.characterName ?? '' }) {
     const retryMessage = job?.retry && activePhases.has(job.phase)
         ? job.phase === 'retry-wait'
-            ? `遇到${job.retry.reason === 'rateLimit' ? ' 429' : '空内容'}，${job.retry.remainingSeconds} 秒后进行第 ${job.retry.attempt}/${job.retry.maxRetries} 次自动重试。`
+            ? `遇到${retryReasonLabels[job.retry.reason] ?? '错误'}，${job.retry.remainingSeconds} 秒后进行第 ${job.retry.attempt}/${job.retry.maxRetries} 次自动重试。`
             : `正在进行第 ${job.retry.attempt}/${job.retry.maxRetries} 次自动重试。`
         : '';
     const errorMessage = result.status === 'failed' ? result.error?.message || '' : '';

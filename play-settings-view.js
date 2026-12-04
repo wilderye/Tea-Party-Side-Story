@@ -114,7 +114,7 @@ export function renderPlayRetrySettings(area, settings, saveSettings) {
         saveSettings();
     };
     const conditions = element('div', undefined, 'play-retry-conditions');
-    for (const [key, name] of [['rateLimit', '429 时重试'], ['empty', '空内容时重试']]) {
+    for (const [key, name] of [['rateLimit', '429 时重试'], ['http500', '500 时重试'], ['http503', '503 时重试'], ['empty', '空内容时重试']]) {
         const row = element('label', undefined, 'play-retry-condition'), input = element('input');
         input.type = 'checkbox'; input.checked = config[key]; input.setAttribute('aria-label', name);
         input.addEventListener('change', () => save(key, input.checked));

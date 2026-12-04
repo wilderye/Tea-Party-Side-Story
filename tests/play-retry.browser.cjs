@@ -107,7 +107,7 @@ async function verifyStreaming(page, url, viewport) {
             await page.screenshot({ path: path.join(process.env.TEA_QA_DIR, `retry-stream-${label}-${viewport.width}.png`) });
         }
         if (label === 'branch') {
-            await surface.getByRole('button', { name: '停止这份回复', exact: true }).click(); await page.waitForFunction(() => runtime.getStates().length === 0);
+            await surface.getByRole('button', { name: '停止所有生成', exact: true }).click(); await page.waitForFunction(() => runtime.getStates().length === 0);
             await settle();
             assert.equal(await surface.locator('.play-assistant-message').last().locator('.play-results').getAttribute('data-status'), 'stopped');
         } else {
@@ -143,6 +143,8 @@ async function verify(page, url, viewport) {
     const button = name => panel.getByRole('button', { name, exact: true }).filter({ visible: true });
     const retry = panel.locator('.play-retry-settings');
     const rateLimit = retry.getByRole('checkbox', { name: '429 时重试', exact: true });
+    const http500 = retry.getByRole('checkbox', { name: '500 时重试', exact: true });
+    const http503 = retry.getByRole('checkbox', { name: '503 时重试', exact: true });
     const empty = retry.getByRole('checkbox', { name: '空内容时重试', exact: true });
     const maxRetries = retry.getByRole('spinbutton', { name: '自动重试次数', exact: true });
     const interval = retry.getByRole('spinbutton', { name: '重试间隔（秒）', exact: true });
@@ -165,7 +167,8 @@ async function verify(page, url, viewport) {
     assert.equal(page.url(), url); assert.equal(await page.title(), '小剧场设置与原文编辑验证');
     await page.getByRole('button', { name: '打开小剧场面板', exact: true }).click();
     await button('剧场演出').click(); await openSettings();
-    assert.equal(await rateLimit.isChecked(), false); assert.equal(await empty.isChecked(), false);
+    assert.equal(await rateLimit.isChecked(), false); assert.equal(await http500.isChecked(), false);
+    assert.equal(await http503.isChecked(), false); assert.equal(await empty.isChecked(), false);
     assert.equal(await maxRetries.inputValue(), '3'); assert.equal(await interval.inputValue(), '2');
     const layout = await retry.evaluate(section => {
         const rect = node => {
@@ -181,24 +184,30 @@ async function verify(page, url, viewport) {
             })) };
     });
     assert.equal(layout.heading, '自动重试'); assert.equal(layout.next, '插件日志'); assert.equal(layout.descriptions, 0);
-    assert.equal(layout.conditions[0].y, layout.conditions[1].y, '两个重试条件组成同一行');
+    assert.equal(layout.conditions.length, 4);
+    assert.equal(layout.conditions[0].y, layout.conditions[1].y, '前两个重试条件同一行');
     const [count, spacing] = layout.numbers;
     assert.deepEqual(layout.numbers.map(field => field.unit), ['次', '秒']);
     assert.ok(layout.numbers.every(field => field.input.height === 36 && field.input.width === 72), '两端数字框均为72×36，不随页面宽度撑开');
     if (viewport.width > 760) {
+        assert.ok(layout.conditions.every(item => item.y === layout.conditions[0].y), '电脑端四个重试条件同一行');
         assert.ok(Math.abs(count.name.y + count.name.height / 2 - count.input.y - count.input.height / 2) <= 1);
         assert.ok(count.name.right < count.input.x && spacing.name.right < spacing.input.x, '电脑端名称在左，输入框在右');
         assert.equal(count.input.x, spacing.input.x, '两行数字框对齐');
         assert.ok(spacing.input.y >= count.input.bottom + 12, '电脑端两项上下排列');
         assert.ok(count.input.width <= 100, '短数字不占满页面宽度');
     } else {
+        assert.equal(layout.conditions[2].y, layout.conditions[3].y, '手机端后两个重试条件同一行');
+        assert.ok(layout.conditions[2].y >= layout.conditions[0].bottom, '手机端重试条件分两行排列');
+        assert.ok(Math.abs(layout.conditions[0].x - layout.conditions[2].x) <= 1 && Math.abs(layout.conditions[1].x - layout.conditions[3].x) <= 1, '手机端两列对齐');
+        assert.ok(layout.conditions.every(item => item.height <= 46), '手机端重试条件不换行撑高');
         assert.ok(count.name.bottom + 7 <= count.input.y && spacing.name.bottom + 7 <= spacing.input.y, '手机端名称在上，输入框在下');
         assert.equal(count.input.y, spacing.input.y, '手机端两组并排且输入框对齐');
         assert.ok(count.input.right < spacing.input.x);
     }
     await screenshot('defaults');
-    await rateLimit.check(); await empty.check(); await maxRetries.fill('2');
-    assert.deepEqual(await saved(), { rateLimit: true, empty: true, maxRetries: 2, intervalSeconds: 2 });
+    await rateLimit.check(); await http500.check(); await http503.check(); await empty.check(); await maxRetries.fill('2');
+    assert.deepEqual(await saved(), { rateLimit: true, http500: true, http503: true, empty: true, maxRetries: 2, intervalSeconds: 2 });
     await maxRetries.fill('-1'); await interval.click(); assert.equal(await maxRetries.inputValue(), '2');
     await interval.fill(''); await rateLimit.click(); assert.equal(await interval.inputValue(), '2');
     await rateLimit.check();
@@ -233,30 +242,44 @@ async function verify(page, url, viewport) {
     const timeline = await page.evaluate(() => diagnostics.export());
     assert.match(timeline, /开始第 2\/2 次自动重试/); assert.doesNotMatch(timeline, /discarded thought|自动重试成功的正文/);
 
-    await openSettings(); await rateLimit.uncheck(); await interval.fill('0.1'); await closeSettings();
+    responses = [{ status: 500, json: { error: true } },
+        { status: 503, json: { error: { message: 'synthetic unavailable', code: 503 } } },
+        { json: { text: '500和503重试成功' } }];
+    await send('500和503倒计时验证');
+    await panel.getByText('遇到 500，2 秒后进行第 1/2 次自动重试。', { exact: true }).waitFor();
+    await panel.getByText('遇到 503，2 秒后进行第 2/2 次自动重试。', { exact: true }).waitFor();
+    await idle(); await panel.getByText('500和503重试成功', { exact: true }).waitFor();
+    assert.equal(calls.length, 7);
+
+    await openSettings(); await rateLimit.uncheck(); await http500.uncheck(); await http503.uncheck(); await interval.fill('0.1'); await closeSettings();
     await send('仅空内容重试'); await idle();
-    assert.equal(calls.length, 5); assert.equal((await latest()).results[0].status, 'failed');
+    assert.equal(calls.length, 8); assert.equal((await latest()).results[0].status, 'failed');
+    responses = [{ status: 500, json: { error: true } }];
+    await send('关闭500不重试'); await idle(); assert.equal(calls.length, 9); assert.equal((await latest()).results[0].status, 'failed');
+    responses = [{ status: 503, json: { error: { code: 503, message: 'unavailable' } } }];
+    await send('关闭503不重试'); await idle(); assert.equal(calls.length, 10); assert.equal((await latest()).results[0].status, 'failed');
     responses = [{ json: { text: '' } }, { json: { text: '单独开启空内容重试成功' } }];
-    await send('空内容单独开关'); await idle(); assert.equal(calls.length, 7);
+    await send('空内容单独开关'); await idle(); assert.equal(calls.length, 12);
     assert.equal((await latest()).results[0].text, '单独开启空内容重试成功');
 
-    await openSettings(); await rateLimit.check(); await empty.uncheck(); await closeSettings();
-    responses = [{ json: { text: '' } }]; await send('仅429重试'); await idle(); assert.equal(calls.length, 8);
+    await openSettings(); await rateLimit.check(); await http500.check(); await http503.check(); await empty.uncheck(); await closeSettings();
+    responses = [{ json: { text: '' } }]; await send('仅状态码重试'); await idle(); assert.equal(calls.length, 13);
     responses = [{ status: 429, json: { error: 'rate limited' } }, { json: { text: '单独开启429重试成功' } }];
-    await send('429单独开关'); await idle(); assert.equal(calls.length, 10);
+    await send('429单独开关'); await idle(); assert.equal(calls.length, 15);
 
     await openSettings(); await empty.check(); await closeSettings();
     await send('次数用尽'); await idle();
-    assert.equal(calls.length, 13); assert.match((await latest()).results[0].error.message, /已自动重试 2 次/);
+    assert.equal(calls.length, 18); assert.match((await latest()).results[0].error.message, /已自动重试 2 次/);
     await panel.getByText('synthetic rate limit\n已自动重试 2 次。', { exact: true }).waitFor();
     await screenshot('exhausted');
 
     await page.reload(); await page.waitForFunction(() => window.ready);
     await page.getByRole('button', { name: '打开小剧场面板', exact: true }).click();
     await button('剧场演出').click(); await openSettings();
-    assert.equal(await rateLimit.isChecked(), true); assert.equal(await empty.isChecked(), true);
+    assert.equal(await rateLimit.isChecked(), true); assert.equal(await http500.isChecked(), true);
+    assert.equal(await http503.isChecked(), true); assert.equal(await empty.isChecked(), true);
     assert.equal(await maxRetries.inputValue(), '2'); assert.equal(await interval.inputValue(), '0.1');
-    assert.equal(calls.length, 13, '刷新页面不恢复已结束的自动重试');
+    assert.equal(calls.length, 18, '刷新页面不恢复已结束的自动重试');
     const logs = panel.locator('.tea-diagnostics').filter({ visible: true });
     await logs.getByRole('button', { name: '查看日志', exact: true }).click();
     const text = await logs.locator('.tea-log-list').innerText();
@@ -286,8 +309,8 @@ async function verify(page, url, viewport) {
             page.on('console', message => { if (['error', 'warning'].includes(message.type())) errors.push(message.text()); });
             try {
                 await verify(page, url, viewport);
-                // Simulated HTTP429 requests intentionally produce browser HTTP errors.
-                assert.deepEqual(errors.filter(message => !/Failed to load resource: the server responded with a status of 429/.test(message)), []);
+                // Simulated HTTP 429/500/503 requests intentionally produce browser HTTP errors.
+                assert.deepEqual(errors.filter(message => !/Failed to load resource: the server responded with a status of (?:429|500|503)/.test(message)), []);
                 console.log(`PASS automatic retry ${viewport.width}x${viewport.height}: defaults, persistence, switches, shared limit, identical HTTP payload, countdown, stop and layout (${url})`);
             } finally { await context.close(); }
             const streaming = await browser.newContext({ viewport, isMobile: viewport.width < 760, hasTouch: viewport.width < 760 });

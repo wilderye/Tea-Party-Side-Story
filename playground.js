@@ -37,7 +37,10 @@ function publicError(error, phase) {
 }
 
 function retryReason(error) {
-    if (error?.status === 429 || error?.upstreamStatus === 429) return 'rateLimit';
+    const status = error?.upstreamStatus ?? error?.status;
+    if (status === 429) return 'rateLimit';
+    if (status === 500) return 'http500';
+    if (status === 503) return 'http503';
     return error?.code === 'empty_response' ? 'empty' : null;
 }
 

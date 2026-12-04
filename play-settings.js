@@ -22,6 +22,8 @@ export function readPlayRetrySettings(settings) {
     const saved = settings.playRetry;
     return {
         rateLimit: saved?.rateLimit === true,
+        http500: saved?.http500 === true,
+        http503: saved?.http503 === true,
         empty: saved?.empty === true,
         maxRetries: Number.isSafeInteger(saved?.maxRetries) && saved.maxRetries >= 0 ? saved.maxRetries : 3,
         intervalSeconds: Number.isFinite(saved?.intervalSeconds) && saved.intervalSeconds >= 0 ? saved.intervalSeconds : 2,

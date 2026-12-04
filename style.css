@@ -511,7 +511,7 @@ dialog.popup.teahouse-dialog > .popup-body { padding:0!important; height:100%; m
     :is(#teahouse-panel,.tea-panel-surface) .tea-back-title { padding-top:10px; padding-bottom:10px; }
     :is(#teahouse-panel,.tea-panel-surface) .tea-back-title>.tea-icon { margin-right:0; }
     :is(#teahouse-panel,.tea-panel-surface) .tea-settings { padding-top:0; padding-bottom:calc(16px + env(safe-area-inset-bottom)); }
-    :is(#teahouse-panel,.tea-panel-surface) .play-retry-conditions { gap:8px 24px; }
+    :is(#teahouse-panel,.tea-panel-surface) .play-retry-conditions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px; }
     :is(#teahouse-panel,.tea-panel-surface) .play-retry-numbers { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
     :is(#teahouse-panel,.tea-panel-surface) .play-retry-number { flex-direction:column; align-items:stretch; gap:8px; }
     :is(#teahouse-panel,.tea-panel-surface) .play-retry-value input:focus { font-size:16px!important; }

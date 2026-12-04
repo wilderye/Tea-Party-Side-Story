@@ -2,14 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_PLAY_PROMPT, RECOMMENDED_PLAY_PROMPT, readPlayPromptSettings, readPlaySettings, readPlayRetrySettings } from '../play-settings.js';
 
-test('自动重试默认关闭，默认额外重试3次、间隔2秒；两种原因独立开启且不修改设置', () => {
-    assert.deepEqual(readPlayRetrySettings({}), { rateLimit: false, empty: false, maxRetries: 3, intervalSeconds: 2 });
-    const settings = { playRetry: { rateLimit: true, empty: false, maxRetries: 5, intervalSeconds: 0.5 } };
+test('自动重试默认关闭，默认额外重试3次、间隔2秒；各原因独立开启且不修改设置', () => {
+    assert.deepEqual(readPlayRetrySettings({}), { rateLimit: false, http500: false, http503: false, empty: false, maxRetries: 3, intervalSeconds: 2 });
+    const legacy = { playRetry: { rateLimit: true, empty: false, maxRetries: 5, intervalSeconds: 0.5 } };
+    assert.deepEqual(readPlayRetrySettings(legacy), { rateLimit: true, http500: false, http503: false, empty: false, maxRetries: 5, intervalSeconds: 0.5 });
+    assert.equal('http500' in legacy.playRetry, false);
+    const settings = { playRetry: { rateLimit: true, http500: true, http503: false, empty: false, maxRetries: 5, intervalSeconds: 0.5 } };
     assert.deepEqual(readPlayRetrySettings(settings), settings.playRetry);
     const parsed = readPlayRetrySettings(settings); parsed.maxRetries = 7;
     assert.equal(settings.playRetry.maxRetries, 5);
-    assert.deepEqual(readPlayRetrySettings({ playRetry: { empty: true, maxRetries: 0, intervalSeconds: 0 } }),
-        { rateLimit: false, empty: true, maxRetries: 0, intervalSeconds: 0 });
+    assert.deepEqual(readPlayRetrySettings({ playRetry: { http503: true, empty: true, maxRetries: 0, intervalSeconds: 0 } }),
+        { rateLimit: false, http500: false, http503: true, empty: true, maxRetries: 0, intervalSeconds: 0 });
     for (const value of [-1, NaN, Infinity, '3', null]) {
         assert.equal(readPlayRetrySettings({ playRetry: { maxRetries: value } }).maxRetries, 3);
         assert.equal(readPlayRetrySettings({ playRetry: { intervalSeconds: value } }).intervalSeconds, 2);

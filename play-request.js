@@ -1,26 +1,49 @@
 import { PlaygroundError } from './playground.js';
 import { sentPromptCapture } from './play-sent-prompt.js';
 
-function hasUpstream429(detail) {
-    if (!detail || typeof detail !== 'object') return false;
-    return ['status', 'status_code', 'statusCode', 'code'].some(key => detail[key] === 429 || detail[key] === '429')
-        || ['error', 'detail', 'quota_error'].some(key => hasUpstream429(detail[key]));
+function parseHttpStatus(value) {
+    if (typeof value === 'number') return Number.isInteger(value) && value >= 400 && value <= 599 ? value : null;
+    if (typeof value === 'string' && /^[45]\d\d$/.test(value.trim())) return Number(value.trim());
+    return null;
+}
+
+function findUpstreamStatus(detail) {
+    if (!detail || typeof detail !== 'object') return null;
+    if (Array.isArray(detail)) {
+        for (const item of detail) {
+            const nested = findUpstreamStatus(item);
+            if (nested !== null) return nested;
+        }
+        return null;
+    }
+    for (const key of ['error', 'detail', 'quota_error']) {
+        const nested = findUpstreamStatus(detail[key]);
+        if (nested !== null) return nested;
+    }
+    for (const key of ['status', 'status_code', 'statusCode', 'code']) {
+        const status = parseHttpStatus(detail[key]);
+        if (status !== null) return status;
+    }
+    return null;
 }
 
 function responseError(response, detail) {
-    const original = detail?.error ?? detail?.detail ?? detail;
+    const source = Array.isArray(detail) ? detail.find(hasResponseError) ?? detail[0] : detail;
+    const original = source?.error ?? source?.detail ?? source;
     const message = typeof original === 'string' ? original
         : original?.message || original?.error?.message || original?.code || original?.type;
     const fallback = response.ok ? '接口返回错误，但没有提供错误说明。' : `HTTP ${response.status} ${response.statusText}`.trim();
     const error = new Error(String(message || fallback));
     error.name = 'PlayApiError';
     error.status = response.status; error.statusText = response.statusText;
-    if (hasUpstream429(detail)) error.upstreamStatus = 429;
+    const upstreamStatus = findUpstreamStatus(detail);
+    if (upstreamStatus !== null) error.upstreamStatus = upstreamStatus;
     if (detail != null && typeof detail !== 'string') error.error = detail;
     return error;
 }
 
 function hasResponseError(data) {
+    if (Array.isArray(data)) return data.some(hasResponseError);
     return !!(data?.error || data?.detail || data?.quota_error || typeof data?.message === 'string' || data?.type === 'error');
 }
 

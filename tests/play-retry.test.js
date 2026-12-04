@@ -8,7 +8,7 @@ import { createDiagnostics } from '../diagnostics.js';
 import { PLAY_HISTORY_INDEX } from '../play-history.js';
 import { characterA, contextA, memoryFiles, deferred, mockPlayContext, streamResponse, testStreaming } from './play-fixture.js';
 
-const config = overrides => ({ rateLimit: true, empty: true, maxRetries: 3, intervalSeconds: 0, ...overrides });
+const config = overrides => ({ rateLimit: true, http500: true, http503: true, empty: true, maxRetries: 3, intervalSeconds: 0, ...overrides });
 const apiError = (status = 429) => Response.json({ error: { message: 'original failure', code: status } }, { status });
 const reply = text => Response.json({ text });
 
@@ -71,12 +71,19 @@ for (const stream of [false, true]) for (const apiMode of ['tavern', 'custom']) 
 
 test('默认关闭、单独开关和0次限制均按选择生效，未选中的失败立即结束', async t => {
     for (const [retry, type, expected] of [
-        [undefined, '429', 1], [undefined, 'empty', 1],
-        [config({ rateLimit: false }), '429', 1], [config({ empty: false }), 'empty', 1],
-        [config({ empty: false }), '429', 4], [config({ rateLimit: false }), 'empty', 4],
-        [config({ maxRetries: 0 }), '429', 1], [config({ maxRetries: 0 }), 'empty', 1],
+        [undefined, '429', 1], [undefined, '500', 1], [undefined, '503', 1], [undefined, 'empty', 1],
+        [config({ rateLimit: false }), '429', 1], [config({ http500: false }), '500', 1],
+        [config({ http503: false }), '503', 1], [config({ empty: false }), 'empty', 1],
+        [config({ http500: false, http503: false, empty: false }), '429', 4],
+        [config({ rateLimit: false, http503: false, empty: false }), '500', 4],
+        [config({ rateLimit: false, http500: false, empty: false }), '503', 4],
+        [config({ rateLimit: false, http500: false, http503: false }), 'empty', 4],
+        [config({ maxRetries: 0 }), '429', 1], [config({ maxRetries: 0 }), '500', 1],
+        [config({ maxRetries: 0 }), '503', 1], [config({ maxRetries: 0 }), 'empty', 1],
     ]) {
-        const f = fixture(t, () => type === '429' ? apiError() : reply(''), { retry: retry ?? null });
+        const f = fixture(t, () => type === '429' ? apiError(429)
+            : type === '500' ? Response.json({ error: true }, { status: 500 })
+            : type === '503' ? apiError(503) : reply(''), { retry: retry ?? null });
         const result = await f.service.send({ prompt: '测试开关' });
         assert.equal(f.calls.length, expected);
         assert.equal(result.result.status, 'failed');
@@ -84,26 +91,55 @@ test('默认关闭、单独开关和0次限制均按选择生效，未选中的�
     }
 });
 
-test('429与空内容交替出现共用3次上限，最后一个原始错误与已重试次数保存到同一结果', async t => {
-    const f = fixture(t, attempt => attempt % 2 ? apiError() : reply(' \n\t'));
+test('429、500、503与空内容交替出现共用3次上限，最后一个原始错误与已重试次数保存到同一结果', async t => {
+    const f = fixture(t, attempt => attempt === 1 ? apiError(429)
+        : attempt === 2 ? Response.json({ error: true }, { status: 500 })
+        : attempt === 3 ? apiError(503) : reply(' \n\t'));
+    const reasons = [];
+    f.service.subscribe(state => {
+        if (state.phase === 'retry-wait' && state.type === 'content' && reasons.at(-1) !== state.retry.reason) {
+            reasons.push(state.retry.reason);
+        }
+    });
     const result = await f.service.send({ prompt: '交替失败' });
     assert.equal(f.calls.length, 4);
+    assert.deepEqual(reasons, ['rateLimit', 'http500', 'http503']);
     assert.equal(result.result.error.code, 'empty_response');
     assert.match(result.result.error.message, /已自动重试 3 次/);
     assert.equal(f.diagnostics.read().entries.filter(entry => entry.error).length, 4);
     assert.equal((await f.createStore().getRound(result.roundId)).results.length, 1);
 });
 
-test('明确的HTTP200流内429错误可重试，错误说明提到429、网络断流和其他HTTP错误不重试', async t => {
-    for (const detail of [{ error: { code: 429 } }, { detail: { error: { status_code: '429' } } }, { error: { statusCode: 429 } }]) {
+test('明确的HTTP200流内和HTTP500包装状态码按真实上游码重试，文本提及、其他HTTP错误和断流不重试', async t => {
+    for (const [detail, retry] of [
+        [{ error: { code: 429 } }, config({ http500: false, http503: false, empty: false })],
+        [{ detail: { error: { status_code: '429' } } }, config({ http500: false, http503: false, empty: false })],
+        [{ error: { statusCode: 429 } }, config({ http500: false, http503: false, empty: false })],
+        [{ error: { code: 500 } }, config({ rateLimit: false, http503: false, empty: false })],
+        [{ error: { status_code: '503' } }, config({ rateLimit: false, http500: false, empty: false })],
+        [[{ error: { code: 503, status: 'UNAVAILABLE' } }], config({ rateLimit: false, http500: false, empty: false })],
+    ]) {
         const f = fixture(t, attempt => attempt === 1 ? streamResponse([detail, '[DONE]'])
-            : streamResponse([{ choices: [{ delta: { content: '成功' } }] }, '[DONE]']), { stream: true });
-        assert.equal((await f.service.send({ prompt: '流内429' })).result.status, 'complete');
+            : streamResponse([{ choices: [{ delta: { content: '成功' } }] }, '[DONE]']), { stream: true, retry });
+        assert.equal((await f.service.send({ prompt: '流内状态码' })).result.status, 'complete');
         assert.equal(f.calls.length, 2);
     }
+    for (const [status, body, retry, expected] of [
+        [500, { error: { code: 429, message: 'wrapped 429' } }, config({ rateLimit: false }), 1],
+        [500, { error: { code: 429, message: 'wrapped 429' } }, config({ http500: false }), 2],
+        [500, { error: { code: 503, message: 'wrapped 503' } }, config({ http503: false }), 1],
+        [500, { error: { code: 503, message: 'wrapped 503' } }, config({ http500: false }), 2],
+        [500, { error: { code: 400, message: 'wrapped 400' } }, config(), 1],
+        [500, { error: true }, config({ rateLimit: false, http503: false, empty: false }), 2],
+    ]) {
+        const f = fixture(t, attempt => attempt === 1 ? Response.json(body, { status }) : reply('成功'), { retry });
+        const result = await f.service.send({ prompt: '500包装上游错误' });
+        assert.equal(f.calls.length, expected);
+        assert.equal(result.result.status, expected === 2 ? 'complete' : 'failed');
+    }
     for (const respond of [
-        () => Response.json({ error: { message: 'text mentions 429', code: 'not_a_rate_limit' } }),
-        () => apiError(401), () => apiError(500),
+        () => Response.json({ error: { message: 'text mentions 429 500 503', code: 'not_a_rate_limit' } }),
+        () => apiError(401), () => apiError(502), () => apiError(504),
         () => { throw new TypeError('network unavailable'); },
         () => new Response('{invalid', { headers: { 'Content-Type': 'application/json' } }),
     ]) {
@@ -123,13 +159,15 @@ test('空HTTP响应重试，正文被隐藏标签包裹仍算有内容', async t
     assert.equal(result.result.status, 'complete');
 });
 
-test('收到部分正文后遇到429也不重试，保留正文和原始错误', async t => {
-    const f = fixture(t, () => streamResponse([
-        { choices: [{ delta: { content: '半篇正文' } }] }, { error: { code: 429, message: 'partial rate limit' } }, '[DONE]',
-    ]), { stream: true });
-    const result = await f.service.send({ prompt: '保留半篇' });
-    assert.equal(f.calls.length, 1); assert.equal(result.result.text, '半篇正文');
-    assert.equal(result.result.status, 'failed'); assert.equal(result.result.error.message, 'partial rate limit');
+test('收到部分正文后遇到429、500或503也不重试，保留正文和原始错误', async t => {
+    for (const code of [429, 500, 503]) {
+        const f = fixture(t, () => streamResponse([
+            { choices: [{ delta: { content: '半篇正文' } }] }, { error: { code, message: `partial ${code}` } }, '[DONE]',
+        ]), { stream: true });
+        const result = await f.service.send({ prompt: `保留半篇${code}` });
+        assert.equal(f.calls.length, 1); assert.equal(result.result.text, '半篇正文');
+        assert.equal(result.result.status, 'failed'); assert.equal(result.result.error.message, `partial ${code}`);
+    }
 });
 
 test('续写空增量会重试；每次都从原正文续写，旧正文不算本次已收内容，也不重复追加', async t => {
