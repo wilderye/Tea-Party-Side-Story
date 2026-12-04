@@ -3,6 +3,7 @@ import { renderMarkdown } from './markdown.js';
 import { createAppearance } from './appearance.js';
 import { createViewDiagnostics } from './view-diagnostics.js';
 import { element, textButton, glyph, iconButton, copyText, createPageJump } from './ui.js';
+import { attachDisclosure } from './ui-disclosure.js';
 import { renderDiagnostics } from './diagnostics-view.js';
 import { showSentPromptViewer } from './play-sent-prompt-view.js';
 import { createPlayView } from './play-view.js';
@@ -186,6 +187,8 @@ export function createTheatrePanel(ctx, state, actions) {
     let characterBrowsing = false;
     let favoriteComposer, sentPromptViewer;
     const favoriteReaders = new Map();
+    const disclosures = new Set();
+    const disposeDisclosures = () => { for (const disclosure of disclosures) disclosure.dispose(); disclosures.clear(); };
     const catalogs = new Map();
     const catalogRenders = new WeakMap();
     function catalogRenderState() {
@@ -879,6 +882,7 @@ export function createTheatrePanel(ctx, state, actions) {
         const focusedControl = panel.contains(document.activeElement) ? document.activeElement.closest('button, select, input[role="switch"]') : null;
         const focusKey = focusedControl?.getAttribute('aria-label');
         observer?.disconnect(); cancelAnimationFrame(measureFrame);
+        disposeDisclosures();
         // Keep the conversation connected while another tab is open. Detaching
         // it would reset rendered webpages and replace the user's input element.
         for (const child of [...panel.children]) {
@@ -1006,9 +1010,11 @@ export function createTheatrePanel(ctx, state, actions) {
         summary.append(glyph('sort'));
         const menu = element('div', undefined, 'tea-sort-menu'); menu.id = 'tea-sort-menu';
         menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', '排序方式');
+        const disclosure = attachDisclosure(details, { summary });
+        disclosures.add(disclosure);
         for (const [value, label] of [['time', '时间顺序'], ['random', '随机顺序']]) {
             const button = textButton('', async () => {
-                details.open = false;
+                disclosure.close();
                 if (value !== sortMode()) await navigate(() => { state.settings.sortMode = value; actions.saveSettings(); }, true);
                 panel?.querySelector('.tea-sort summary')?.focus({ preventScroll: true });
             });
@@ -1018,7 +1024,7 @@ export function createTheatrePanel(ctx, state, actions) {
         }
         if (media.matches && sortMode() === 'random') {
             const shuffle = textButton('重新打乱', async () => {
-                details.open = false; await reshuffle();
+                disclosure.close(); await reshuffle();
                 panel?.querySelector('.tea-sort summary')?.focus({ preventScroll: true });
             });
             shuffle.className = 'tea-sort-reshuffle'; shuffle.setAttribute('role', 'menuitem'); shuffle.tabIndex = -1;
@@ -1027,18 +1033,12 @@ export function createTheatrePanel(ctx, state, actions) {
         const choices = [...menu.children];
         summary.addEventListener('keydown', event => {
             if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
-            event.preventDefault(); details.open = true;
+            event.preventDefault(); details.open = true; disclosure.sync();
             choices[event.key === 'ArrowDown' ? 0 : choices.length - 1].focus();
-        });
-        details.addEventListener('toggle', () => summary.setAttribute('aria-expanded', String(details.open)));
-        details.addEventListener('focusout', event => {
-            if (!details.contains(event.relatedTarget)) details.open = false;
         });
         details.addEventListener('keydown', event => {
             if (!details.open) return;
-            if (event.key === 'Escape') {
-                event.preventDefault(); event.stopPropagation(); details.open = false; summary.focus();
-            } else if (menu.contains(event.target) && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+            if (menu.contains(event.target) && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
                 event.preventDefault();
                 const index = choices.indexOf(document.activeElement);
                 const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
@@ -1147,6 +1147,7 @@ export function createTheatrePanel(ctx, state, actions) {
         const jump = createPageJump({ getPage: () => catalog.page, getPages: () => pages, onSelect: async target => {
             await turnTo(target); panel?.querySelector('.tea-page-jump summary')?.focus({ preventScroll: true });
         } });
+        disclosures.add(jump);
         jump.update();
         footer.append(prev, jump.node, next);
         return footer;
@@ -1283,7 +1284,7 @@ export function createTheatrePanel(ctx, state, actions) {
         let processingSettings;
         if (actions.playground) {
             const generation = group('小剧场生成');
-            apiSettings ??= createPlayApiSettings(ctx, state.settings, actions.saveSettings, actions.diagnostics);
+            apiSettings ??= createPlayApiSettings(ctx, state.settings, actions.saveSettings, actions.diagnostics, { fetchModels: actions.fetchModels });
             generation.append(apiSettings.node);
             renderPlayChatSetting(generation, state.settings, actions.saveSettings);
             renderPlayPromptSetting(generation, state.settings, actions.saveSettings);
@@ -1503,6 +1504,7 @@ export function createTheatrePanel(ctx, state, actions) {
                 apiSettings?.cancel();
                 diagnosticsView?.dispose(); diagnosticsView = null; settingsView = null;
                 clearTimeout(messageTimer);
+                disposeDisclosures();
                 playView?.close(); playActive = false;
                 chatView?.close(); chatActive = false;
                 for (const reader of favoriteReaders.values()) reader.suspend();

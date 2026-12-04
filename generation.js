@@ -1,5 +1,7 @@
-import { registerTheatreMacros, theatreMacros } from './macro-registration.js';
+import { registerTheatreMacros, theatreMacros, extractMacroEnv } from './macro-registration.js';
 import { selectTheatre, favoritePool, allowsContent } from './library.js';
+
+export const TEAHOUSE_MACRO_SESSION_KEY = '__teahouseMacroSession';
 
 // Prompt assembly and delivery of a native reply have different lifetimes.
 // An extension may assemble another prompt while MESSAGE_RECEIVED is still running.
@@ -123,8 +125,49 @@ export async function registerTheatreGeneration(ctx, state, loaded, saveSettings
     });
     source.on(events.CHAT_CHANGED, reset);
 
-    function theatreMacro(kind) {
-        if (!settings.enabled || resolving) return '';
+    function theatreMacro(kind, env) {
+        if (!settings.enabled) return '';
+        const isolated = env?.extra?.[TEAHOUSE_MACRO_SESSION_KEY];
+        const substitute = typeof isolated?.substitute === 'function'
+            ? text => isolated.substitute(text)
+            : typeof env?.functions?.substitute === 'function'
+                ? text => env.functions.substitute(text)
+                : text => ctx().substituteParams(text);
+        if (isolated && typeof isolated === 'object') {
+            if (isolated.resolving) return '';
+            isolated.choices ??= {};
+            isolated.texts ??= {};
+            isolated.used ??= new Set();
+            isolated.missing ??= new Set();
+            isolated.original ??= {};
+            if (Object.hasOwn(isolated.texts, kind)) {
+                const cached = state.entries.get(isolated.choices[kind]);
+                if (cached && !allowsContent(cached, settings.showGore)) {
+                    isolated.texts[kind] = ''; delete isolated.choices[kind]; isolated.missing.add(kind);
+                }
+                return isolated.texts[kind];
+            }
+            const all = new Map([...state.entries].filter(([, item]) => allowsContent(item, settings.showGore)));
+            const pool = kind === 'community' ? all : favoritePool(all, settings.favorites);
+            const lastKey = kind === 'community' ? 'lastId' : 'lastFavoriteId';
+            const originalKey = kind === 'community' ? 'id' : 'favoriteId';
+            const originalId = isolated.original[originalKey];
+            const original = all.get(originalId);
+            if (originalId && state.entries.has(originalId) && !all.has(originalId)) {
+                isolated.texts[kind] = ''; isolated.missing.add(kind); return '';
+            }
+            const selected = original?.type === 'preset' ? original : selectTheatre(pool, settings[lastKey]);
+            if (!selected) {
+                isolated.texts[kind] = ''; isolated.missing.add(kind);
+                return '';
+            }
+            isolated.resolving = true;
+            let text;
+            try { text = substitute(selected.body); } finally { isolated.resolving = false; }
+            isolated.choices[kind] = selected.id; isolated.texts[kind] = text; isolated.used.add(kind);
+            return text;
+        }
+        if (resolving) return '';
         const active = frame?.chatId === chatId() ? frame : null;
         if (active && Object.hasOwn(active.texts, kind)) {
             const cached = state.entries.get(active.choices[kind]);
@@ -152,7 +195,7 @@ export async function registerTheatreGeneration(ctx, state, loaded, saveSettings
         }
         resolving = true;
         let text;
-        try { text = ctx().substituteParams(selected.body); } finally { resolving = false; }
+        try { text = substitute(selected.body); } finally { resolving = false; }
         if (active) {
             active.choices[kind] = selected.id; active.texts[kind] = text; active.used.add(kind);
             // Background requests still expand macros, but only native replies
@@ -164,7 +207,8 @@ export async function registerTheatreGeneration(ctx, state, loaded, saveSettings
         return text;
     }
     await registerTheatreMacros(ctx(), {
-        community: () => theatreMacro('community'), favorites: () => theatreMacro('favorites'),
+        community: (...args) => theatreMacro('community', extractMacroEnv(...args)),
+        favorites: (...args) => theatreMacro('favorites', extractMacroEnv(...args)),
     });
     return { reset };
 }

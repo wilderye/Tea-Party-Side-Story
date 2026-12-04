@@ -125,5 +125,5 @@ export function createPlayCharacterPicker(ctx, { getCharacters, getSelected, onS
     return { node, people, back, render, layout() { render(); loadMore(); },
         focus() { back.focus({ preventScroll: true }); },
         suspend() { clearTimeout(searchTimer); cancelAnimationFrame(layoutFrame); layoutFrame = 0;
-            resize.disconnect(); observedRow = null; jump.node.open = false; } };
+            resize.disconnect(); observedRow = null; jump.close(); } };
 }

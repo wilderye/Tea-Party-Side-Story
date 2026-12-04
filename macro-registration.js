@@ -3,6 +3,15 @@ export const theatreMacros = [
     { key: 'favorites', name: '我收藏的小剧场', internal: 'teaPartyFavoriteTheatreInternal' },
 ];
 
+export function extractMacroEnv(...args) {
+    for (const candidate of args) {
+        if (!candidate || typeof candidate !== 'object') continue;
+        if (candidate.env && typeof candidate.env === 'object') return candidate.env;
+        if ('functions' in candidate || 'extra' in candidate || 'variables' in candidate) return candidate;
+    }
+    return null;
+}
+
 export async function registerTheatreMacros(context, handlers, loadMacros = () => import('/scripts/macros/macro-system.js')) {
     if (!context.powerUserSettings?.experimental_macro_engine) {
         for (const { key, name } of theatreMacros) context.registerMacro(name, handlers[key], `本次生成的${name}`);
@@ -10,7 +19,11 @@ export async function registerTheatreMacros(context, handlers, loadMacros = () =
     }
     const { macros } = await loadMacros();
     for (const { key, name, internal } of theatreMacros) {
-        macros.registry.registerMacro(internal, { category: 'extension', description: name, handler: handlers[key] });
+        macros.registry.registerMacro(internal, {
+            category: 'extension',
+            description: name,
+            handler: (...args) => handlers[key](extractMacroEnv(...args)),
+        });
     }
     const replaceNames = text => {
         if (typeof text !== 'string') return text;

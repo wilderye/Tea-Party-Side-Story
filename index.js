@@ -6,9 +6,10 @@ import { syncQrEntry, removeQrEntry } from './qr-entry.js';
 import { createPlayRuntime } from './play-runtime.js';
 import { createPlayPromptFavorites } from './play-prompt-favorites.js';
 import { createDiagnostics, observePluginErrors } from './diagnostics.js';
-import { initializeTavernRenderer } from './play-tavern-render.js';
+import { initializeTavernRenderer, setTavernRenderer } from './play-tavern-render.js';
 import { initializeHelperResources } from './play-helper-resources.js';
 import { initializePlayRendering } from './play-render.js';
+import { detectHost, resolveHostAdapter } from './play-host-resolver.js';
 
 const diagnostics = createDiagnostics();
 observePluginErrors(diagnostics);
@@ -32,6 +33,10 @@ const defaultEdgeOpacity = 1;
 settings.lastFavoriteId ??= null;
 if (!['time', 'random'].includes(settings.sortMode)) settings.sortMode = 'time';
 const saveSettings = () => ctx().saveSettingsDebounced();
+const host = detectHost();
+const hostAdapter = host.kind === 'tauritavern'
+    ? await resolveHostAdapter({ ctx, settings, diagnostics, host })
+    : null;
 const state = {
     settings, community: new Map(), manuscripts: new Map(), personalError: '', saving: false,
     updating: false, status: '', statusKind: '',
@@ -84,17 +89,35 @@ async function request(url, options = {}) {
     } finally { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); }
 }
 async function upload(name, value) {
+    if (hostAdapter?.files) {
+        await hostAdapter.files.writeFile(name, value);
+        return;
+    }
     const bytes = new TextEncoder().encode(value);
     let binary = '';
     for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
     await request('/api/files/upload', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ name, data: btoa(binary) }) });
 }
+async function uploadValidatedJson(name, value, validate) {
+    if (hostAdapter?.files?.writeValidatedJson) {
+        await hostAdapter.files.writeValidatedJson(name, value, validate);
+        return;
+    }
+    await upload(name, JSON.stringify(value));
+}
 async function loadCommunity() {
     try {
-        const response = await fetch('/user/files/teahouse-index.json', { cache: 'no-store', signal: AbortSignal.timeout(60_000) });
-        if (response.status === 404) return;
-        if (!response.ok) throw new Error(`读取茶会选集失败 HTTP ${response.status}`);
-        const current = validateManifest(await response.json()), packs = [];
+        let current;
+        if (hostAdapter?.files?.readJsonWithBackup) {
+            current = await hostAdapter.files.readJsonWithBackup('teahouse-index.json', validateManifest);
+            if (!current) return;
+        } else {
+            const response = await fetch('/user/files/teahouse-index.json', { cache: 'no-store', signal: AbortSignal.timeout(60_000) });
+            if (response.status === 404) return;
+            if (!response.ok) throw new Error(`读取茶会选集失败 HTTP ${response.status}`);
+            current = validateManifest(await response.json());
+        }
+        const packs = [];
         for (const pack of current.packs) {
             const text = await (await request(`/user/files/${packName(pack)}`, { cache: 'no-store' })).text();
             packs.push(await readPack(text, pack));
@@ -105,10 +128,16 @@ async function loadCommunity() {
 }
 async function loadManuscripts() {
     try {
-        const response = await fetch(`/user/files/${personalFile}`, { cache: 'no-store', signal: AbortSignal.timeout(60_000) });
-        if (response.status === 404) return;
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        state.manuscripts = readManuscripts(await response.json());
+        if (hostAdapter?.files?.readJsonWithBackup) {
+            const loadedManuscripts = await hostAdapter.files.readJsonWithBackup(personalFile, readManuscripts);
+            if (!loadedManuscripts) return;
+            state.manuscripts = loadedManuscripts;
+        } else {
+            const response = await fetch(`/user/files/${personalFile}`, { cache: 'no-store', signal: AbortSignal.timeout(60_000) });
+            if (response.status === 404) return;
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            state.manuscripts = readManuscripts(await response.json());
+        }
         diagnostics.info('亲笔手稿读取完成', { count: state.manuscripts.size });
     } catch (error) {
         diagnostics.error('读取亲笔手稿', error);
@@ -119,8 +148,11 @@ const loaded = Promise.all([loadCommunity(), loadManuscripts()]);
 
 // Lazy history reads keep a missing/corrupt play file from blocking the library.
 // The conversation view reads this service when the user opens it.
-export const playground = createPlayRuntime(ctx, settings, undefined, { diagnostics, onError: message => notify(message),
-    onSaveError: message => globalThis.toastr.error(message, undefined, { escapeHtml: true }) });
+export const playground = createPlayRuntime(ctx, settings, hostAdapter?.history, {
+    ...(hostAdapter ? { prepareRequest: hostAdapter.prepareRequest, loadRegex: hostAdapter.loadRegex } : {}),
+    diagnostics, onError: message => notify(message),
+    onSaveError: message => globalThis.toastr.error(message, undefined, { escapeHtml: true }),
+});
 
 export async function updateLibrary() {
     if (!settings.enabled || state.updating) return;
@@ -167,7 +199,7 @@ export async function updateLibrary() {
         }
         if (controller.signal.aborted) return;
         // Commit the index last. A failed write leaves the entire old library usable.
-        await upload('teahouse-index.json', JSON.stringify(next));
+        await uploadValidatedJson('teahouse-index.json', next, validateManifest);
         state.community = nextEntries; manifest = next;
         pruneCommunityFavorites(settings.favorites, state.community);
         saveSettings();
@@ -186,7 +218,7 @@ export async function updateLibrary() {
 }
 
 async function writeManuscripts(next) {
-    await upload(personalFile, JSON.stringify({ format: 1, entries: [...next.values()] }));
+    await uploadValidatedJson(personalFile, { format: 1, entries: [...next.values()] }, readManuscripts);
     state.manuscripts = next;
 }
 export async function saveManuscript(draft) {
@@ -260,6 +292,7 @@ export function onUpdate() {
 export async function onUninstall() {
     uninstalling = true;
     document.querySelector('#teahouse-edge')?.remove();
+    try { await hostAdapter?.dispose?.(); } catch (error) { diagnostics.warn('卸载时释放宿主适配层', error); }
     try {
         await qrTask;
         await removeQrEntry(globalThis.quickReplyApi);
@@ -270,11 +303,13 @@ export async function onUninstall() {
         throw error;
     }
 }
-await initializeTavernRenderer(diagnostics);
+if (hostAdapter) setTavernRenderer(hostAdapter.renderer ?? null);
+else await initializeTavernRenderer(diagnostics);
 initializeHelperResources(diagnostics);
 initializePlayRendering(diagnostics);
 ui = createTheatrePanel(ctx, state, {
     loaded, updateLibrary, saveManuscript, deleteManuscript, toggleFavorite, saveSettings, playground, promptFavorites, diagnostics,
+    ...(hostAdapter?.fetchModels ? { fetchModels: hostAdapter.fetchModels } : {}),
 });
 ctx().SlashCommandParser.addCommandObject(ctx().SlashCommand.fromProps({
     name: 'teahouse', helpString: '打开茶话会小剧场', callback: () => {

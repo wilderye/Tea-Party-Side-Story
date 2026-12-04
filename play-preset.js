@@ -63,28 +63,38 @@ export async function preparePlayPreset(context, modules, environment, options) 
     const continuation = environment.continuation ?? readPlayContinuationSettings({});
     const continuationError = options.type === 'continue' && playContinuationError(continuation);
     if (continuationError) throw new PlaygroundError('invalid_continue_prompt', continuationError);
-    const messages = requestMessages(context, modules, environment.tavern, options.signal);
-    const configuration = environment.tavern.promptManagerConfiguration ?? openai.promptManager.configuration;
+    const messages = options.createMessages
+        ? options.createMessages(context, modules, environment.tavern, options.signal)
+        : requestMessages(context, modules, environment.tavern, options.signal);
+    const configuration = environment.tavern.promptManagerConfiguration ?? openai.promptManager?.configuration;
     const activeCharacter = environment.independent
         ? configuration?.promptOrder?.strategy === 'global'
             ? { id: configuration.promptOrder.dummyId }
             : { ...environment.characterCard, id: environment.sourceCharacterId }
-        : structuredClone(openai.promptManager.activeCharacter);
-    const manager = Object.assign(Object.create(openai.promptManager), { serviceSettings: settings, activeCharacter, configuration });
-    // Selecting a character normally adds its default order in the host UI.
-    // Do the same only in the task's settings copy when it has never been opened.
-    if (environment.independent && !manager.getPromptOrderForCharacter(activeCharacter).length) {
-        manager.addPromptOrderForCharacter(activeCharacter, environment.tavern.defaultPromptOrder ?? []);
+        : openai.promptManager?.activeCharacter
+            ? structuredClone(openai.promptManager.activeCharacter)
+            : { ...environment.characterCard, id: environment.sourceCharacterId };
+    const substitute = options.substitute
+        ?? ((text, original) => core.substituteParams(text || '', name1, name2, original, undefined, true, { model }));
+    let manager;
+    if (options.createManager) {
+        manager = options.createManager({ settings, activeCharacter, configuration, substitute });
+    } else {
+        manager = Object.assign(Object.create(openai.promptManager), { serviceSettings: settings, activeCharacter, configuration });
+        // Selecting a character normally adds its default order in the host UI.
+        // Do the same only in the task's settings copy when it has never been opened.
+        if (environment.independent && !manager.getPromptOrderForCharacter(activeCharacter).length) {
+            manager.addPromptOrderForCharacter(activeCharacter, environment.tavern.defaultPromptOrder ?? []);
+        }
+        // Only this object uses the snapshot. The host's prompt manager keeps its
+        // live settings and remains available to the settings UI and other requests.
+        const preparePrompt = manager.preparePrompt.bind(manager);
+        manager.preparePrompt = (prompt, original) => {
+            const prepared = preparePrompt({ ...prompt, content: '' });
+            prepared.content = substitute(prompt.content, original);
+            return prepared;
+        };
     }
-    const substitute = (text, original) => core.substituteParams(text || '', name1, name2, original, undefined, true, { model });
-    // Only this object uses the snapshot. The host's prompt manager keeps its
-    // live settings and remains available to the settings UI and other requests.
-    const preparePrompt = manager.preparePrompt.bind(manager);
-    manager.preparePrompt = (prompt, original) => {
-        const prepared = preparePrompt({ ...prompt, content: '' });
-        prepared.content = substitute(prompt.content, original);
-        return prepared;
-    };
     const prompts = manager.getPromptCollection(options.type ?? 'normal');
     if (environment.branchMode && !prompts.has('chatHistory')) {
         throw new PlaygroundError('branch_history_disabled', '当前酒馆预设未启用“聊天记录（Chat History）”，本次分支对话没有发送。请在酒馆的聊天补全预设中启用该条目后重试。');
@@ -265,8 +275,12 @@ export async function preparePlayPreset(context, modules, environment, options) 
         completion.freeBudget(continueCollection);
         completion.add(continueCollection, -1);
     }
-    if (settings.squash_system_messages) await completion.squashSystemMessages();
+    if (settings.squash_system_messages) {
+        if (options.tokenHandler) await completion.squashSystemMessages(options.tokenHandler);
+        else await completion.squashSystemMessages();
+    }
     const chat = completion.getChat();
-    await context.eventSource.emit(context.eventTypes.CHAT_COMPLETION_PROMPT_READY, { chat, dryRun: false });
+    if (options.emitPromptReady) await options.emitPromptReady({ chat, dryRun: false });
+    else await context.eventSource.emit(context.eventTypes.CHAT_COMPLETION_PROMPT_READY, { chat, dryRun: false });
     return [chat];
 }

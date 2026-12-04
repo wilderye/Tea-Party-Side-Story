@@ -100,6 +100,11 @@ export function createTavernRenderer({ core, chats, power, utils, underscore, ex
     };
 }
 
+export function setTavernRenderer(customRenderer) {
+    renderer = customRenderer ?? null;
+    initialization = Promise.resolve();
+}
+
 export function initializeTavernRenderer(diagnostics) {
     initialization ??= (async () => {
         try {

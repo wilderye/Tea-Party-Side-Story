@@ -242,27 +242,45 @@ function displaySnapshot(config, rules) {
 
 /** A view snapshot, refreshed on opening/settings actions; never a saved rule copy. */
 export function createPlayDisplay(ctx, settings, loadEngine = loadNativeRegex, diagnostics) {
-    let engine, rules = [], sources = {}, config = structuredClone(readPlaySettings(settings)), revision = 0;
+    let engine, rules = [], sources = {}, config = structuredClone(readPlaySettings(settings)), revision = 0, degraded = false;
     let lastSnapshot = displaySnapshot(config, rules);
     let selectedCharacter;
     const roleRules = new Map();
     const roleEngines = new Map(), roleLoading = new Map();
+    const defaultRoleKey = Symbol('default');
     let refreshId = 0;
 
     async function ensure(character) {
-        if (!character?.avatar || roleEngines.has(character.avatar)) return;
-        if (!roleLoading.has(character.avatar)) {
+        const avatar = character?.avatar;
+        if (avatar) {
+            if (roleEngines.has(avatar)) return;
+        } else if (engine) {
+            return;
+        }
+        const key = avatar || defaultRoleKey;
+        if (!roleLoading.has(key)) {
             const id = refreshId;
             const task = (async () => {
-                const loaded = await loadEngine(character);
-                if (id !== refreshId) return;
-                const loadedRules = readTavernRegex(loaded, ctx(), character);
-                roleEngines.set(character.avatar, loaded);
-                roleRules.set(character.avatar, loadedRules);
-            })().finally(() => { if (roleLoading.get(character.avatar) === task) roleLoading.delete(character.avatar); });
-            roleLoading.set(character.avatar, task);
+                try {
+                    const loaded = await loadEngine(character, { manual: false });
+                    if (id !== refreshId) return;
+                    degraded = Boolean(loaded?.degraded);
+                    const loadedRules = readTavernRegex(loaded, ctx(), character);
+                    if (avatar) {
+                        roleEngines.set(avatar, loaded);
+                        roleRules.set(avatar, loadedRules);
+                    } else {
+                        engine = loaded;
+                        syncState(structuredClone(readPlaySettings(settings)), loadedRules);
+                    }
+                } catch (error) {
+                    if (id === refreshId) degraded = true;
+                    throw error;
+                }
+            })().finally(() => { if (roleLoading.get(key) === task) roleLoading.delete(key); });
+            roleLoading.set(key, task);
         }
-        await roleLoading.get(character.avatar);
+        await roleLoading.get(key);
     }
 
     function syncState(nextConfig, nextRules) {
@@ -279,10 +297,16 @@ export function createPlayDisplay(ctx, settings, loadEngine = loadNativeRegex, d
         get revision() { return revision; },
         get rules() { return rules; },
         get sources() { return sources; },
+        get degraded() { return degraded; },
         isReady: character => character?.avatar ? roleRules.has(character.avatar) : !!engine,
         updateSettings() { syncState(structuredClone(readPlaySettings(settings)), rules); },
         ensure,
-        async refresh(character) {
+        async refresh(character, options = {}) {
+            if (character && typeof character === 'object' && !('avatar' in character) && !('name' in character) && ('manual' in character)) {
+                options = character;
+                character = undefined;
+            }
+            const manual = options?.manual === true;
             const id = ++refreshId;
             if (character) selectedCharacter = character;
             let nextRules = rules;
@@ -292,15 +316,17 @@ export function createPlayDisplay(ctx, settings, loadEngine = loadNativeRegex, d
                 // Keep the last usable snapshot while the next one loads. A
                 // history batch must not briefly render with an empty rule set.
                 roleLoading.clear();
-                const nextEngine = await loadEngine(target);
+                const nextEngine = await loadEngine(target, { manual });
                 if (id !== refreshId) return rules;
+                degraded = Boolean(nextEngine?.degraded);
                 nextRules = readTavernRegex(nextEngine, context, target);
                 roleEngines.clear(); roleRules.clear();
                 engine = nextEngine;
                 if (target?.avatar) { roleRules.set(target.avatar, nextRules); roleEngines.set(target.avatar, engine); }
-                sources = { PRESET: engine.getCurrentPresetName(), SCOPED: target?.name ?? '' };
+                sources = degraded ? {} : { PRESET: engine.getCurrentPresetName(), SCOPED: target?.name ?? '' };
             } catch (error) {
                 if (id !== refreshId) return rules;
+                degraded = true;
                 diagnostics?.error('载入酒馆回复显示规则', error);
                 sources = {}; roleRules.clear(); roleEngines.clear(); roleLoading.clear(); engine = null;
                 syncState(structuredClone(readPlaySettings(settings)), []);

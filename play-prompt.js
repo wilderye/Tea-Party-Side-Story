@@ -11,6 +11,22 @@ import { readPlayHelperVariables } from './play-variable-context.js';
 import { processPlayPromptText, readTavernRegex } from './play-processing.js';
 import { playMessageDepths } from './play-message-context.js';
 
+export function buildPlayUserMessage(userPrompt, customPrompt, promptPosition = DEFAULT_PLAY_PROMPT_POSITION) {
+    if (!customPrompt || promptPosition === 'start') return userPrompt;
+    return (promptPosition === 'user-before' ? [customPrompt, userPrompt] : [userPrompt, customPrompt]).join('\n\n');
+}
+
+export function applyLeadingSystemPrompt(payload, leadingSystemPrompt, squashSystemMessages = false) {
+    if (!leadingSystemPrompt) return payload;
+    const first = payload.messages?.[0];
+    if (squashSystemMessages && first?.role === 'system' && typeof first.content === 'string') {
+        payload.messages[0] = { ...first, content: leadingSystemPrompt + '\n\n' + first.content };
+    } else if (Array.isArray(payload.messages)) {
+        payload.messages.unshift({ role: 'system', content: leadingSystemPrompt });
+    }
+    return payload;
+}
+
 async function loadTavernModules() {
     const paths = {
         core: 'script.js', lib: 'lib.js', openai: 'scripts/openai.js', world: 'scripts/world-info.js',
@@ -268,8 +284,7 @@ async function prepareNativeRequest(ctx, modules, { prompt, environment, signal,
                 is_user: message.role === 'user', is_system: false, mes: core.substituteParams(message.text), extra: {}, playBranch: true });
         }
         const userPrompt = typeof prompt === 'string' ? core.substituteParams(prompt) : '';
-        const userMessage = !customPrompt || promptPosition === 'start' ? userPrompt
-            : (promptPosition === 'user-before' ? [customPrompt, userPrompt] : [userPrompt, customPrompt]).join('\n\n');
+        const userMessage = buildPlayUserMessage(userPrompt, customPrompt, promptPosition);
         if (!environment.requestUser?.hidden && (!environment.branchMode || userMessage)) chat.push({ name: context.name1, is_user: true, is_system: false,
             mes: userMessage, extra: {}, playBranch: true });
         if (continueMessage) {
@@ -340,14 +355,7 @@ async function prepareNativeRequest(ctx, modules, { prompt, environment, signal,
         guard();
         // Its budget was reserved before preset assembly. Insert only after all
         // host callbacks, so a callback cannot move another prompt ahead of it.
-        if (leadingSystemPrompt) {
-            const first = payload.messages?.[0];
-            if (environment.tavern.settings.squash_system_messages && first?.role === 'system' && typeof first.content === 'string') {
-                payload.messages[0] = { ...first, content: leadingSystemPrompt + '\n\n' + first.content };
-            } else if (Array.isArray(payload.messages)) {
-                payload.messages.unshift({ role: 'system', content: leadingSystemPrompt });
-            }
-        }
+        applyLeadingSystemPrompt(payload, leadingSystemPrompt, environment.tavern.settings.squash_system_messages);
         return createPreparedPlayRequest(context, payload, {
             prefix: continueMessage || '', continueExtra, continuationReasoning,
             reasoning: modules.reasoning,

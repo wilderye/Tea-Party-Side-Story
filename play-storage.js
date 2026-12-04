@@ -8,6 +8,52 @@ export const playHistoryMethods = [...readMethods, 'begin', 'saveResult', 'editP
     'listChats', 'createBranch', 'setMessageVersion', 'renameChat', 'editMessage', 'removeMessage', 'truncateChat', 'deleteChat',
     'addChatFavorite', 'syncChatFavorite', 'setMessagesHidden', 'setUserIdentity', 'ensureChat'];
 const workerVersion = 18;
+const BACKUP_FILE_NAMES = new Map([
+    ['teahouse-play-index.json', 'teahouse-play-index.backup.json'],
+    ['teahouse-manuscripts.json', 'teahouse-manuscripts.backup.json'],
+    ['teahouse-index.json', 'teahouse-index.backup.json'],
+]);
+
+export function backupFileName(name) {
+    const mapped = BACKUP_FILE_NAMES.get(name);
+    if (mapped) return mapped;
+    return name.endsWith('.json') ? name.slice(0, -5) + '.backup.json' : name + '.backup.json';
+}
+
+export async function readJsonTextWithBackup(readFile, name, validate, onWarning) {
+    const primaryText = await readFile(name);
+    let primaryError = null;
+    if (primaryText !== null) {
+        try {
+            const parsed = JSON.parse(primaryText);
+            if (validate) validate(parsed);
+            return primaryText;
+        } catch (error) {
+            primaryError = error;
+        }
+    }
+    const backup = backupFileName(name);
+    let backupText = null;
+    try {
+        backupText = await readFile(backup);
+    } catch {
+        if (primaryError) throw primaryError;
+        return null;
+    }
+    if (backupText !== null) {
+        try {
+            const parsed = JSON.parse(backupText);
+            if (validate) validate(parsed);
+            onWarning?.(`主文件 ${name} 损坏或缺失，已从备份副本 ${backup} 恢复`, primaryError ?? new Error('主文件不存在'));
+            return backupText;
+        } catch {
+            if (primaryError) throw primaryError;
+            return null;
+        }
+    }
+    if (primaryError) throw primaryError;
+    return null;
+}
 
 export function createPlayCleanup() {
     const tasks = [];

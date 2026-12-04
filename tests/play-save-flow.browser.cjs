@@ -104,14 +104,21 @@ async function verifySending(page, url, route) {
     if (route === 'chat') {
         assert.equal(await branch(page).getByRole('button', { name: '显示后面的消息', exact: true }).count(), 0);
         assert.equal(await page.evaluate(() => captured.length), 1);
-        await button(branch(page), '停止这份回复').click();
+        await button(branch(page), '停止所有生成').click();
         await page.waitForFunction(() => runtime.getStates().length === 0);
     } else {
         await page.waitForFunction(() => captured.length === 2);
         await page.evaluate(() => finishGeneration('第二条独立演出回复'));
     }
     await page.evaluate(() => { window.delayFinal = false; for (const release of finalReleases) release(); window.releaseFavorites?.(); });
-    if (route === 'chat') await page.evaluate(id => session.flush(id), id);
+    if (route === 'chat') {
+        await page.evaluate(id => session.flush(id), id);
+        assert.equal(await page.evaluate(() => captured.length), 1);
+        const saved = await page.evaluate(id => testHistory.getChat(id), id);
+        const results = saved.messages.flatMap(message => message.results ?? []);
+        assert.equal(results.filter(result => result.text === '第一条最终正文' && result.status === 'complete').length, 1);
+        assert.equal(saved.messages.at(-1).results[0].status, 'stopped');
+    }
     await settle(page);
     assert.equal(await panel(page).getByText('第二条立即显示', { exact: true }).count(), 1);
     assert.deepEqual(await page.evaluate(() => ctx.chat), [{ mes: '原聊天', is_user: false }]);
