@@ -12,8 +12,12 @@ export function parseHelperResources(source, base) {
         const accepted = tag === 'script' ? ['src', 'type', 'async', 'defer', 'nomodule', 'crossorigin', 'integrity', 'referrerpolicy', 'fetchpriority']
             : ['href', 'rel', 'type', 'media', 'title', 'disabled', 'crossorigin', 'integrity', 'referrerpolicy', 'fetchpriority'];
         if (Object.keys(attributes).some(name => !accepted.includes(name)) || node.textContent.trim()) throw new Error('Unsupported helper resource attributes');
-        const url = new URL(attributes[tag === 'script' ? 'src' : 'href'], base);
-        if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Unsupported helper resource URL');
+        const baseUrl = new URL(base);
+        const url = new URL(attributes[tag === 'script' ? 'src' : 'href'], baseUrl);
+        const allowedProtocol = ['https:', 'http:'].includes(url.protocol)
+            || (url.protocol === 'tauri:' && baseUrl.protocol === 'tauri:'
+                && Boolean(url.host) && url.host === baseUrl.host);
+        if (!allowedProtocol || url.username || url.password) throw new Error('Unsupported helper resource URL');
         resources.push({ tag, url: url.href, attributes });
     }
     if (!resources.length || resources.length > resourceLimit) throw new Error('Unsupported helper resource count');

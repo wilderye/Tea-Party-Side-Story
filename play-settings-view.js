@@ -3,7 +3,7 @@ import { readPlaySettings, readPlayPromptSettings, readPlayContinuationSettings,
 import { fetchCustomApiModels } from './play-request.js';
 import { isPlayRegexSelected } from './play-processing.js';
 
-export function createPlayApiSettings(ctx, settings, saveSettings, diagnostics) {
+export function createPlayApiSettings(ctx, settings, saveSettings, diagnostics, { fetchModels = fetchCustomApiModels } = {}) {
     const api = settings.playApi ??= { mode: 'tavern' };
     const section = element('section', undefined, 'play-api-settings');
     const row = element('label', undefined, 'tea-setting-row'), description = element('span');
@@ -66,7 +66,7 @@ export function createPlayApiSettings(ctx, settings, saveSettings, diagnostics) 
         status.textContent = '正在拉取模型…'; update();
         diagnostics?.info('开始拉取独立 API 模型');
         try {
-            const result = await fetchCustomApiModels(ctx(), api, controller.signal);
+            const result = await fetchModels(ctx(), api, controller.signal);
             if (request !== controller) return;
             models = result;
             const removed = api.model && !models.includes(api.model);
@@ -76,8 +76,10 @@ export function createPlayApiSettings(ctx, settings, saveSettings, diagnostics) 
             diagnostics?.info('独立 API 模型拉取完成', { count: models.length });
         } catch (error) {
             if (request !== controller) return;
-            status.textContent = error.code === 'invalid_api_url' ? error.message : '拉取模型失败，请检查接口地址和密钥后重试。';
-            diagnostics?.error('拉取独立 API 模型', error, {}, [api.key]);
+            status.textContent = ['invalid_api_url', 'custom_api_cancelled', 'custom_api_status_error', 'host_adapter_degraded'].includes(error.code)
+                ? error.message : '拉取模型失败，请检查接口地址和密钥后重试。';
+            if (error.code === 'custom_api_cancelled') diagnostics?.info('已取消拉取独立 API 模型');
+            else diagnostics?.error('拉取独立 API 模型', error, {}, [api.key]);
         } finally {
             clearTimeout(timeout);
             if (request === controller) { request = null; update(); }
@@ -374,7 +376,7 @@ export function renderPlayProcessingSettings(area, settings, saveSettings, displ
         loading = true; refresh.disabled = true; refresh.setAttribute('aria-busy', 'true'); status.hidden = false; status.textContent = '正在读取酒馆正则…';
         try {
             if (!display) throw new Error('酒馆正则读取接口尚未连接。');
-            await display.refresh(); loaded = true;
+            await display.refresh(undefined, { manual: true }); loaded = true;
             status.textContent = ''; status.hidden = true;
             renderList();
         } catch (error) { loaded = false; list.replaceChildren(); status.textContent = `读取失败：${error.message}`; }

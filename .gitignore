@@ -102,3 +102,7 @@ README.md
 !tests/play-action-consistency.browser.cjs
 !tests/play-send.test.js
 !tests/play-send.browser.cjs
+!tests/ui-disclosure.browser.cjs
+!tests/host-isolation.test.js
+!tests/tauritavern-contracts.test.js
+!tests/tauritavern-compat.browser.cjs

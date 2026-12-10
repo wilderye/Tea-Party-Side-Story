@@ -1,3 +1,5 @@
+import { attachDisclosure } from './ui-disclosure.js';
+
 export function element(tag, text, className) {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -35,15 +37,12 @@ export function createPageJump({ getPage, getPages, onSelect, label = '跳转到
         if (!node.open) { input.value = String(getPage() + 1); resetHint(); }
     };
     controls.append(caption, input, go); form.append(controls, hint); node.append(summary, form);
+    const disclosure = attachDisclosure(node, { summary });
     summary.addEventListener('click', event => {
         event.preventDefault(); node.open = !node.open;
         // Keep focus inside the tap event so phones can open the numeric keyboard.
         if (node.open) { input.value = String(getPage() + 1); resetHint(); input.focus({ preventScroll: true }); input.select(); }
-    });
-    node.addEventListener('toggle', () => summary.setAttribute('aria-expanded', String(node.open)));
-    node.addEventListener('focusout', event => { if (!node.contains(event.relatedTarget)) node.open = false; });
-    node.addEventListener('keydown', event => {
-        if (node.open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); node.open = false; summary.focus({ preventScroll: true }); }
+        disclosure.sync();
     });
     input.addEventListener('input', resetHint);
     form.addEventListener('submit', async event => {
@@ -52,10 +51,10 @@ export function createPageJump({ getPage, getPages, onSelect, label = '跳转到
         if (!/^\d+$/.test(value) || !Number.isInteger(target) || target < 1 || target > pages) {
             hint.textContent = `请输入 1～${pages}`; hint.classList.add('tea-page-error'); input.setAttribute('aria-invalid', 'true'); input.focus({ preventScroll: true }); return;
         }
-        node.open = false; input.blur(); await onSelect(target - 1);
+        disclosure.close(); input.blur(); await onSelect(target - 1);
         if (node.isConnected) summary.focus({ preventScroll: true });
     });
-    return { node, update };
+    return { node, update, close: disclosure.close, dispose: disclosure.dispose };
 }
 
 /** Keep one-click copying available on ordinary LAN HTTP, including dialogs. */

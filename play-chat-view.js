@@ -1,4 +1,5 @@
 import { element, textButton, iconButton, glyph } from './ui.js';
+import { attachDisclosure } from './ui-disclosure.js';
 import { playMessageDepths, playHiddenRanges, playChatMessageIdentity, getPlayComposerAction } from './play-message-context.js';
 import { createPlayCharacterPicker, createCharacterAvatar, mergePlayCharacters, playCharacterKey } from './play-character-picker.js';
 import { createPlayEditor } from './play-editor.js';
@@ -51,8 +52,9 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
     readingArea.append(feed, jump);
     const compose = element('div', undefined, 'play-compose'), inner = element('div', undefined, 'play-compose-inner');
     const menu = element('details', undefined, 'play-chat-menu');
-    const summary = element('summary', undefined, 'tea-icon'); summary.append(glyph('menu')); summary.setAttribute('aria-label', '聊天操作'); summary.setAttribute('role', 'button');
+    const summary = element('summary', undefined, 'tea-icon'); summary.append(glyph('menu')); summary.setAttribute('aria-label', '聊天操作'); summary.setAttribute('role', 'button'); summary.setAttribute('aria-expanded', 'false');
     const menuItems = element('div', undefined, 'tea-sort-menu'); menu.append(summary, menuItems);
+    const menuDisclosure = attachDisclosure(menu, { summary });
     const inputRow = element('div', undefined, 'play-input-row');
     const input = element('textarea', undefined, 'play-compose-input'); input.rows = 1; input.placeholder = '接着剧情继续聊…'; input.setAttribute('aria-label', '分支聊天输入');
     const send = iconButton('send', '发送消息', () => void sendDraft(true)); send.classList.add('play-send'); send.dataset.icon = 'send';
@@ -92,7 +94,6 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
     const replyViews = new WeakMap();
     const cacheWeight = new WeakMap();
     function canLeave({ ignoreEditing = false } = {}) { return !mutating && (ignoreEditing || !messageEditing.busy); }
-    menu.addEventListener('focusout', event => { if (!menu.contains(event.relatedTarget)) menu.open = false; });
     function cacheEntry(cache, key, value) {
         const weight = entry => entry?.messages ? entry.messages.reduce((size, message) => size + (message.text?.length ?? 0), 0)
             : (entry?.raw?.length ?? 0) + (entry?.text?.length ?? 0);
@@ -1102,7 +1103,7 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
             start = nextStart; end = nextEnd; resumeNeedsRender = true;
         },
         suspend() {
-            remember(); captureEditor(); saveDirectory(); closeVersions(false); visible = false; suspended = true;
+            remember(); captureEditor(); saveDirectory(); closeVersions(false); menuDisclosure.close(); visible = false; suspended = true;
             if (route === 'history') { resumeNeedsRender = true; directoryId++; queryId++; }
             cancelAnimationFrame(inputFrame); inputFrame = 0; cancelAnimationFrame(renderFrame); renderFrame = 0;
             changedMessages.clear();
@@ -1118,7 +1119,7 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
             } else if (displayChanged || resumeNeedsRender || checkData) void refreshDirectory(false);
             resumeNeedsRender = false;
         },
-        deactivate() { remember(); captureEditor(); saveDirectory(); saveDrafts(); closeVersions(); visible = false; suspended = false;
+        deactivate() { remember(); captureEditor(); saveDirectory(); saveDrafts(); closeVersions(); menuDisclosure.close(); visible = false; suspended = false;
             directoryId++; queryId++;
             cancelAnimationFrame(inputFrame); inputFrame = 0; cancelAnimationFrame(renderFrame); renderFrame = 0; changedMessages.clear(); resize.disconnect(); picker.suspend(); },
         close() { this.deactivate(); panel = null; page.remove(); picker.node.remove(); },

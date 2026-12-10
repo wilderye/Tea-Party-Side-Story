@@ -4,19 +4,22 @@ import { playMessageDepths, playChatMessageIdentity } from './play-message-conte
 /** Resolve only missing processed bodies, outside the storage write lock. */
 export function createPlayChatFavorites(history, display) {
     async function prepare(chat, favorite) {
-        const cached = new Set((favorite?.cache ?? []).map(favoriteCacheKey));
+        const cached = new Map((favorite?.cache ?? []).map(entry => [favoriteCacheKey(entry), entry]));
         const entries = [];
         const character = (await history.listCharacters()).find(character => character.id === chat.characterId);
         await display?.ensure(character);
+        const isDegraded = display?.degraded === true;
         let processed = 0;
         const depths = playMessageDepths(chat.messages);
         for (const message of chat.messages) {
             const result = message.role === 'user' ? message : message.results.find(result => result.id === message.selectedResultId);
             if (result.status === 'unfinished') continue;
             const identity = { messageId: message.id, resultId: message.role === 'user' ? null : result.id, bodyRevision: result.bodyRevision };
-            if (!cached.has(favoriteCacheKey(identity))) {
+            const existing = cached.get(favoriteCacheKey(identity));
+            if (!existing || (existing.degraded === true && !isDegraded)) {
                 const text = result.text ?? await history.getMessageBody(result.id, result.bodyRevision);
-                entries.push({ ...identity, text: display?.process(text, character, result.context, message.role, depths.get(message)) ?? text });
+                entries.push({ ...identity, text: display?.process(text, character, result.context, message.role, depths.get(message)) ?? text,
+                    ...(isDegraded ? { degraded: true } : {}) });
                 if (++processed % 12 === 0) await new Promise(resolve => setTimeout(resolve, 0));
             }
             // Long transcripts yield between small batches; no work is done
@@ -51,7 +54,13 @@ export function createPlayChatFavorites(history, display) {
                     const identity = playChatMessageIdentity(chat.messages, source);
                     return message.speakerName === identity.name && (message.speakerAvatar || null) === identity.avatar;
                 });
-                if (favorite.sourceRevision === chat.revision && identitiesMatch) return options ? history.getFavoriteWindow(id, options) : history.getFavorite(id);
+                const hasDegraded = (favorite.cache ?? []).some(entry => entry.degraded === true);
+                if (hasDegraded && display?.ensure) {
+                    const character = (await history.listCharacters()).find(item => item.id === chat.characterId);
+                    await display.ensure(character);
+                }
+                const needsDegradedRefresh = hasDegraded && display?.degraded !== true;
+                if (favorite.sourceRevision === chat.revision && identitiesMatch && !needsDegradedRefresh) return options ? history.getFavoriteWindow(id, options) : history.getFavorite(id);
                 const entries = await prepare(chat, favorite);
                 try {
                     await history.syncChatFavorite(id, { chatRevision: chat.revision, entries });

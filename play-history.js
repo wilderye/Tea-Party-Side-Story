@@ -227,9 +227,11 @@ function readFavorite(value) {
         const cache = value.cache.map(entry => {
             assert(isId(entry.messageId) && isId(entry.bodyRevision) && isId(entry.cacheId) && isId(entry.cacheRevision)
                 && (entry.resultId === null || isId(entry.resultId)));
+            if (entry.degraded !== undefined) assert(entry.degraded === true);
             const key = favoriteCacheKey(entry); assert(!keys.has(key)); keys.add(key);
             return { messageId: entry.messageId, resultId: entry.resultId, bodyRevision: entry.bodyRevision,
-                cacheId: entry.cacheId, cacheRevision: entry.cacheRevision };
+                cacheId: entry.cacheId, cacheRevision: entry.cacheRevision,
+                ...(entry.degraded === true ? { degraded: true } : {}) };
         });
         const messages = value.messages.map(message => {
             assert(['user', 'assistant'].includes(message.role) && isDate(message.createdAt) && keys.has(favoriteCacheKey(message)));
@@ -708,6 +710,7 @@ export function createPlayHistory({ readFile, writeFile, removeFile, enqueueClea
         next.sourceRevision = chat.revision;
         const supplied = new Map(entries.map(entry => [favoriteCacheKey(entry), entry]));
         const cached = new Map(next.cache.map(entry => [favoriteCacheKey(entry), entry]));
+        const retired = [];
         const messages = [];
         const character = directory.characters.find(character => character.id === chat.characterId);
         for (const message of chat.messages) {
@@ -715,16 +718,25 @@ export function createPlayHistory({ readFile, writeFile, removeFile, enqueueClea
             if (result.status === 'unfinished') continue;
             const identity = { messageId: message.id, resultId: message.role === 'user' ? null : result.id, bodyRevision: result.bodyRevision };
             const key = favoriteCacheKey(identity);
-            if (!cached.has(key)) {
-                const suppliedEntry = supplied.get(key);
+            const existing = cached.get(key);
+            const suppliedEntry = supplied.get(key);
+            if (!existing || (existing.degraded === true && suppliedEntry && suppliedEntry.degraded !== true)) {
                 if (!suppliedEntry || typeof suppliedEntry.text !== 'string') throw new PlayHistoryError('favorite_cache_missing', '收藏正文尚未处理完成，请重新打开后再试。');
-                const entry = { ...identity, cacheId: uuid(), cacheRevision: uuid() };
+                const entry = { ...identity, cacheId: uuid(), cacheRevision: uuid(), ...(suppliedEntry.degraded === true ? { degraded: true } : {}) };
                 const file = playBodyFile(entry.cacheId, entry.cacheRevision);
                 const text = JSON.stringify({ format: 1, id: entry.cacheId, revision: entry.cacheRevision, text: suppliedEntry.text });
                 try { await writeFile(file, text); }
                 catch (error) { if (await readFile(file) !== text) throw error; onWarning('保存收藏正文时连接报错，已核实保存成功', error); }
                 cacheBody(file, suppliedEntry.text);
-                cached.set(key, entry); next.cache.push(entry);
+                if (existing) {
+                    const index = next.cache.indexOf(existing);
+                    if (index >= 0) next.cache[index] = entry;
+                    else next.cache.push(entry);
+                    retired.push(playBodyFile(existing.cacheId, existing.cacheRevision));
+                } else {
+                    next.cache.push(entry);
+                }
+                cached.set(key, entry);
             }
             const userIdentity = playChatMessageIdentity(chat.messages, message);
             messages.push({ ...identity, role: message.role, createdAt: message.createdAt,
@@ -739,7 +751,19 @@ export function createPlayHistory({ readFile, writeFile, removeFile, enqueueClea
         } else next.firstLine = '';
         if (JSON.stringify(readFavorite(next)) === JSON.stringify(readFavorite(favorite))) return { ...next, revision: favorite.revision };
         next.updatedAt = new Date().toISOString();
-        return commitFavorite(directory, next);
+        const saved = await commitFavorite(directory, next);
+        if (retired.length) {
+            if (enqueueCleanup) {
+                for (const name of retired) dropCachedBody(name);
+                retire(retired, '清理已替换的降级收藏缓存');
+            } else if (removeFile) {
+                for (const name of retired) {
+                    try { await removeFile(name); dropCachedBody(name); }
+                    catch (error) { onWarning('清理已替换的降级收藏缓存', error); }
+                }
+            }
+        }
+        return saved;
     }
 
     async function commitChat(directory, value, playedAt) {
