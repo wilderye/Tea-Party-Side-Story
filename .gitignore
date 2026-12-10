@@ -28,6 +28,7 @@ tests/*
 !tests/markdown.test.js
 !tests/appearance.browser.cjs
 !tests/appearance-controls.browser.cjs
+!tests/appearance-surface-invariants.browser.cjs
 !tests/personal.test.js
 !tests/random-sort.test.js
 !tests/generation.test.js
