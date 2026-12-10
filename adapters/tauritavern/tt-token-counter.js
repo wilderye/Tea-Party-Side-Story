@@ -104,7 +104,7 @@ export function createTtTokenCounter({
         },
         async countText(text) {
             if (!text) return 0;
-            const [count] = await tokenHandler.countEachAsync([{ role: 'system', content: String(text) }]);
+            const count = await tokenHandler.countAsync([{ content: String(text) }], true);
             return Math.max(0, count);
         },
     };
@@ -112,6 +112,18 @@ export function createTtTokenCounter({
 
 export function createTtMessageFactory({ openai, utils, tavern, tokenHandler }) {
     const { Message } = openai;
+    const nonTextTokens = new WeakMap();
+
+    function trackMediaDelta(message, fn) {
+        return async value => {
+            const before = Number(message.tokens || 0);
+            await fn(value, tavern.settings);
+            const delta = Math.max(0, Number(message.tokens || 0) - before);
+            if (Array.isArray(message.content) && delta > 0) {
+                nonTextTokens.set(message.content, (nonTextTokens.get(message.content) ?? 0) + delta);
+            }
+        };
+    }
 
     async function wrapMessage(message) {
         const origSetName = message.setName?.bind(message);
@@ -136,11 +148,15 @@ export function createTtMessageFactory({ openai, utils, tavern, tokenHandler }) 
         }
         const origAddImage = message.addImage?.bind(message);
         if (origAddImage) {
-            message.addImage = image => origAddImage(image, tavern.settings);
+            message.addImage = trackMediaDelta(message, origAddImage);
         }
         const origAddVideo = message.addVideo?.bind(message);
         if (origAddVideo) {
-            message.addVideo = video => origAddVideo(video, tavern.settings);
+            message.addVideo = trackMediaDelta(message, origAddVideo);
+        }
+        const origAddAudio = message.addAudio?.bind(message);
+        if (origAddAudio) {
+            message.addAudio = trackMediaDelta(message, origAddAudio);
         }
         return message;
     }
@@ -163,5 +179,9 @@ export function createTtMessageFactory({ openai, utils, tavern, tokenHandler }) 
         return result;
     }
 
-    return { create, fromPrompt, count };
+    function getNonTextTokens(content) {
+        return Array.isArray(content) ? (nonTextTokens.get(content) ?? 0) : 0;
+    }
+
+    return { create, fromPrompt, count, getNonTextTokens };
 }

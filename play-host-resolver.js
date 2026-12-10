@@ -1,12 +1,14 @@
 import { PlaygroundError } from './playground.js';
-import { createPlayHistory, readPlayIndex, PLAY_HISTORY_INDEX } from './play-history.js';
-import { createPlayFiles, readJsonTextWithBackup } from './play-storage.js';
+import { createResilientPlayStorage } from './play-storage.js';
 
 export const SUPPORTED_TAURITAVERN_ABI = 2;
 
 export function detectHost(globalObject = globalThis) {
     const tt = globalObject?.__TAURITAVERN__;
     if (!tt || typeof tt !== 'object') {
+        if (globalObject?.__TAURI_RUNNING__) {
+            return { kind: 'tauritavern', abiVersion: null, abiSupported: false, ready: null };
+        }
         return { kind: 'sillytavern', abiVersion: null, abiSupported: false, ready: null };
     }
     const abiVersion = tt.abiVersion ?? null;
@@ -65,11 +67,10 @@ function createPassthroughRegexEngine() {
     };
 }
 
-export function createDegradedHostAdapter({ ctx, diagnostics, cause, reason = 'degraded' } = {}) {
+export function createDegradedHostAdapter({ ctx, diagnostics, cause, reason = 'degraded', fetchImpl, timeoutMs } = {}) {
     const message = reason === 'unsupported_abi'
-        ? '当前 TauriTavern 版本与插件接口不匹配，已进入只读降级模式，本次没有发送。'
+        ? '当前 TauriTavern 版本过旧，暂不支持小剧场生成（请更新 TauriTavern）。'
         : '当前 TauriTavern 适配层未就绪，已进入降级模式，本次没有发送。';
-    const readOnlyError = () => new Error('当前 TauriTavern 适配层处于只读降级模式，暂不能写入文件。');
     const prepareRequest = async () => {
         throw new PlaygroundError('host_adapter_degraded', message, { cause });
     };
@@ -90,50 +91,25 @@ export function createDegradedHostAdapter({ ctx, diagnostics, cause, reason = 'd
         return createPassthroughRegexEngine();
     };
 
-    const onWarning = (operation, error) => diagnostics?.warn(operation, error);
-    const baseFiles = typeof ctx === 'function' ? createPlayFiles(() => ctx().getRequestHeaders()) : null;
-    const files = {
-        readFile: name => {
-            if (!baseFiles) return Promise.resolve(null);
-            if (name === PLAY_HISTORY_INDEX) {
-                return readJsonTextWithBackup(baseFiles.readFile, name, readPlayIndex, onWarning);
-            }
-            return baseFiles.readFile(name);
-        },
-        readJsonWithBackup: async (name, validate) => {
-            if (!baseFiles) return null;
-            const text = await readJsonTextWithBackup(baseFiles.readFile, name, validate, onWarning);
-            if (text === null) return null;
-            const parsed = JSON.parse(text);
-            return validate ? validate(parsed) : parsed;
-        },
-        writeFile: async () => { throw readOnlyError(); },
-        writeValidatedJson: async () => { throw readOnlyError(); },
-        removeFile: async () => { throw readOnlyError(); },
+    const storage = typeof ctx === 'function'
+        ? createResilientPlayStorage({
+            getHeaders: () => ctx().getRequestHeaders(),
+            uuid: () => ctx().uuidv4(),
+            diagnostics,
+            fetchImpl,
+            timeoutMs,
+        })
+        : null;
+
+    const missingCtxError = () => new Error('当前缺少酒馆上下文，暂不能写入文件。');
+    const files = storage?.files ?? {
+        readFile: async () => null,
+        readJsonWithBackup: async () => null,
+        writeFile: async () => { throw missingCtxError(); },
+        writeValidatedJson: async () => { throw missingCtxError(); },
+        removeFile: async () => { throw missingCtxError(); },
         isReadOnly: () => true,
     };
-
-    let queue = Promise.resolve();
-    const withLock = async (run, signal) => {
-        signal?.throwIfAborted();
-        const task = queue.then(() => {
-            signal?.throwIfAborted();
-            return run();
-        });
-        queue = task.then(() => {}, () => {});
-        return task;
-    };
-
-    const history = typeof ctx === 'function'
-        ? createPlayHistory({
-            readFile: files.readFile,
-            writeFile: files.writeFile,
-            removeFile: files.removeFile,
-            uuid: () => ctx().uuidv4(),
-            onWarning: (operation, error) => diagnostics?.warn(operation, error),
-            withLock,
-        })
-        : undefined;
 
     return {
         degraded: true,
@@ -143,11 +119,13 @@ export function createDegradedHostAdapter({ ctx, diagnostics, cause, reason = 'd
         loadRegex,
         renderer: null,
         files,
-        history,
+        history: storage?.history,
         fetchModels: async () => {
             throw new PlaygroundError('host_adapter_degraded', message, { cause });
         },
-        dispose: async () => {},
+        dispose: async () => {
+            await storage?.flushPending?.();
+        },
     };
 }
 

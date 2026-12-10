@@ -1,6 +1,7 @@
 import { PlaygroundError } from '../../playground.js';
 import { createPreparedPlayRequest } from '../../play-request.js';
 import { preparePlayPreset } from '../../play-preset.js';
+import { legacyPlayParameters } from '../../play-parameters.js';
 import { buildPlayUserMessage, applyLeadingSystemPrompt } from '../../play-prompt.js';
 import { DEFAULT_PLAY_PROMPT_POSITION, readPlayContinuationSettings, playContinuationError } from '../../play-settings.js';
 import { resolvePlayCharacterContext } from '../../play-character-context.js';
@@ -145,27 +146,41 @@ export async function buildTtPayload({
         delete rawSettings.secret_id;
     }
 
-    rawSettings.stream_openai = true;
+    const canStream = typeof modules.sse?.default === 'function' && typeof openai.getStreamingReply === 'function';
+    rawSettings.stream_openai = canStream;
     rawSettings.function_calling = false;
     rawSettings.bias_preset_selected = '';
 
     const model = api.mode === 'custom'
         ? rawSettings.custom_model
         : (tavern.model || openai.getChatCompletionModel?.(rawSettings) || '');
-    const effectiveSettings = omission.getEffectiveGenerationSettings(rawSettings);
+    const effectiveSettings = typeof omission?.getEffectiveGenerationSettings === 'function'
+        ? omission.getEffectiveGenerationSettings(rawSettings)
+        : rawSettings;
 
-    const { generate_data } = await openai.createGenerationParameters(
-        rawSettings,
-        model,
-        type,
-        messages,
-        {
-            allowToolCalls: false,
-            toolData: null,
-            macroContext: macroSession.context,
-        },
-    );
-    const payload = structuredClone(generate_data);
+    let payload;
+    if (typeof openai.createGenerationParameters === 'function') {
+        const { generate_data } = await openai.createGenerationParameters(
+            rawSettings,
+            model,
+            type,
+            messages,
+            {
+                allowToolCalls: false,
+                toolData: null,
+                macroContext: macroSession.context,
+            },
+        );
+        payload = structuredClone(generate_data);
+    } else {
+        payload = legacyPlayParameters(rawSettings, model, messages, {
+            power: tavern.power ?? {},
+            name1: tavern.name1 ?? '',
+            name2: tavern.name2 ?? '',
+            modern: false,
+            type,
+        }, text => macroSession.evaluate(text));
+    }
 
     if (api.mode === 'custom') {
         Object.assign(payload, customConnection, { model: rawSettings.custom_model });
@@ -199,7 +214,9 @@ export async function buildTtPayload({
         payload.logprobs = 5;
     }
 
-    omission.applyParamOmissions(payload, effectiveSettings);
+    if (typeof omission?.applyParamOmissions === 'function') {
+        omission.applyParamOmissions(payload, effectiveSettings);
+    }
     return payload;
 }
 
@@ -363,7 +380,11 @@ export function createTauriTavernPreparer(ctx, {
             presetHelper = { variables: readPlayHelperVariables(saved) };
         } catch {}
         const regexRules = readTavernRegex(modules.regex, { ...context, extensionSettings }, character);
-        const worldSettings = structuredClone(modules.world.getWorldInfoSettings?.() ?? {});
+        const worldSettings = structuredClone(
+            typeof modules.world.getWorldInfoSettings === 'function'
+                ? (modules.world.getWorldInfoSettings() ?? {})
+                : {},
+        );
         const globalWorlds = structuredClone(modules.world.selected_world_info ?? []);
         let wrapUserMessages = false;
         try {
@@ -637,6 +658,9 @@ export function createTauriTavernPreparer(ctx, {
             getStringHash: modules.utils.getStringHash,
             charaFilename,
             characterTags,
+            wiPosition: modules.world.world_info_position,
+            wiLogic: modules.world.world_info_logic,
+            wiStrategy: modules.world.world_info_insertion_strategy,
             wiAnchorPosition: modules.world.wi_anchor_position,
             random,
             signal,
@@ -760,15 +784,75 @@ export function createTauriTavernPreparer(ctx, {
         }
         signal.throwIfAborted();
 
+        let templateChanged = false;
         for (const message of assembledMessages) {
             if (typeof message.content === 'string') {
-                message.content = await macroSession.processTemplate(message.content);
+                const before = message.content;
+                const after = await macroSession.processTemplate(before);
+                if (after !== before) {
+                    message.content = after;
+                    templateChanged = true;
+                }
             } else if (Array.isArray(message.content)) {
                 for (const part of message.content) {
                     if (part?.type === 'text' && typeof part.text === 'string') {
-                        part.text = await macroSession.processTemplate(part.text);
+                        const before = part.text;
+                        const after = await macroSession.processTemplate(before);
+                        if (after !== before) {
+                            part.text = after;
+                            templateChanged = true;
+                        }
                     }
                 }
+            }
+        }
+        signal.throwIfAborted();
+
+        if (templateChanged) {
+            const countable = [];
+            let nonTextTokens = 0;
+            if (leadingSystemPrompt) {
+                countable.push({ role: 'system', content: leadingSystemPrompt });
+            }
+            for (const message of assembledMessages) {
+                if (typeof message.content === 'string') {
+                    if (message.content.length > 0 || message.name || message.tool_calls) {
+                        countable.push({
+                            role: message.role,
+                            content: message.content,
+                            ...(message.name ? { name: message.name } : {}),
+                        });
+                    }
+                } else if (Array.isArray(message.content)) {
+                    const textContent = message.content
+                        .filter(part => part?.type === 'text' && typeof part.text === 'string')
+                        .map(part => part.text)
+                        .join('\n');
+                    if (textContent.length > 0 || message.name) {
+                        countable.push({
+                            role: message.role,
+                            content: textContent,
+                            ...(message.name ? { name: message.name } : {}),
+                        });
+                    }
+                    const recorded = messageFactory.getNonTextTokens?.(message.content) ?? 0;
+                    if (recorded > 0) {
+                        nonTextTokens += recorded;
+                    } else {
+                        const mediaCount = message.content.filter(part => part && part.type !== 'text').length;
+                        nonTextTokens += mediaCount * (modules.openai.Message?.tokensPerImage ?? 85);
+                    }
+                }
+            }
+            const counts = countable.length
+                ? await tokenCounter.tokenHandler.countEachAsync(countable)
+                : [];
+            const totalTokens = 3 + nonTextTokens + counts.reduce((sum, count) => sum + Number(count || 0), 0);
+            if (totalTokens > maxContext) {
+                throw new PlaygroundError(
+                    'token_budget_exceeded',
+                    '模板展开后的提示词长度超出当前上下文上限，请缩减历史消息或模板输出后重试。',
+                );
             }
         }
         signal.throwIfAborted();
@@ -789,35 +873,41 @@ export function createTauriTavernPreparer(ctx, {
         const sendPayload = { ...payload, type: 'quiet' };
 
         const ttStreaming = {
-            EventSourceStream: modules.sse?.default,
-            getStreamingReply: (chunkData, state, opts = {}) => modules.openai.getStreamingReply(chunkData, state, {
-                ...opts,
-                chatCompletionSource: sendPayload.chat_completion_source,
-                model: sendPayload.model,
-                customApiFormat: sendPayload.custom_api_format ?? null,
-                opencodeApiFormat: sendPayload.opencode_api_format ?? null,
-                overrideShowThoughts: true,
-            }),
+            EventSourceStream: typeof modules.sse?.default === 'function' ? modules.sse.default : undefined,
+            getStreamingReply: typeof modules.openai.getStreamingReply === 'function'
+                ? (chunkData, state, opts = {}) => modules.openai.getStreamingReply(chunkData, state, {
+                    ...opts,
+                    chatCompletionSource: sendPayload.chat_completion_source,
+                    model: sendPayload.model,
+                    customApiFormat: sendPayload.custom_api_format ?? null,
+                    opencodeApiFormat: sendPayload.opencode_api_format ?? null,
+                    overrideShowThoughts: true,
+                })
+                : undefined,
         };
 
         const ttReasoning = {
-            extractReasoningFromData: (resData, opts = {}) => modules.reasoning.extractReasoningFromData(resData, {
-                ...opts,
-                mainApi: 'openai',
-                chatCompletionSource: sendPayload.chat_completion_source,
-                model: sendPayload.model,
-                customApiFormat: sendPayload.custom_api_format ?? null,
-                opencodeApiFormat: sendPayload.opencode_api_format ?? null,
-                ignoreShowThoughts: true,
-            }),
-            extractReasoningSignatureFromData: (resData, opts = {}) => modules.reasoning.extractReasoningSignatureFromData(resData, {
-                ...opts,
-                mainApi: 'openai',
-                chatCompletionSource: sendPayload.chat_completion_source,
-                model: sendPayload.model,
-                customApiFormat: sendPayload.custom_api_format ?? null,
-                opencodeApiFormat: sendPayload.opencode_api_format ?? null,
-            }),
+            extractReasoningFromData: typeof modules.reasoning?.extractReasoningFromData === 'function'
+                ? (resData, opts = {}) => modules.reasoning.extractReasoningFromData(resData, {
+                    ...opts,
+                    mainApi: 'openai',
+                    chatCompletionSource: sendPayload.chat_completion_source,
+                    model: sendPayload.model,
+                    customApiFormat: sendPayload.custom_api_format ?? null,
+                    opencodeApiFormat: sendPayload.opencode_api_format ?? null,
+                    ignoreShowThoughts: true,
+                })
+                : () => '',
+            extractReasoningSignatureFromData: typeof modules.reasoning?.extractReasoningSignatureFromData === 'function'
+                ? (resData, opts = {}) => modules.reasoning.extractReasoningSignatureFromData(resData, {
+                    ...opts,
+                    mainApi: 'openai',
+                    chatCompletionSource: sendPayload.chat_completion_source,
+                    model: sendPayload.model,
+                    customApiFormat: sendPayload.custom_api_format ?? null,
+                    opencodeApiFormat: sendPayload.opencode_api_format ?? null,
+                })
+                : () => null,
         };
 
         const processReasoning = text => {

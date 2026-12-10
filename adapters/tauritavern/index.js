@@ -13,7 +13,7 @@ export async function createTauriTavernAdapter({
     fetchImpl = globalThis.fetch,
     templateHost = globalThis.EjsTemplate,
 } = {}) {
-    const contracts = createTtContracts({ loadModule });
+    const contracts = createTtContracts({ ctx, loadModule });
     const storage = createTtStorage({
         getHeaders: () => ctx().getRequestHeaders(),
         uuid: () => ctx().uuidv4(),

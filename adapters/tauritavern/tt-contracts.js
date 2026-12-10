@@ -9,7 +9,16 @@ function assertExports(modulePath, mod, names) {
     return mod;
 }
 
-export function createTtContracts({ loadModule = path => import(path) } = {}) {
+function hasMacroFunctions(mod) {
+    return Boolean(
+        mod
+        && typeof mod === 'object'
+        && typeof mod.captureContext === 'function'
+        && typeof mod.evaluateWithContext === 'function',
+    );
+}
+
+export function createTtContracts({ ctx, loadModule = path => import(path) } = {}) {
     const cache = new Map();
 
     function load(path, required = []) {
@@ -43,10 +52,7 @@ export function createTtContracts({ loadModule = path => import(path) } = {}) {
         loadOpenAI: () => load('/scripts/openai.js', [
             'oai_settings',
             'chat_completion_sources',
-            'createGenerationParameters',
-            'getStreamingReply',
             'parseExampleIntoIndividual',
-            'TokenHandler',
             'Message',
             'MessageCollection',
             'ChatCompletion',
@@ -54,24 +60,46 @@ export function createTtContracts({ loadModule = path => import(path) } = {}) {
             'getPromptRole',
         ]),
         loadPromptManager: () => load('/scripts/PromptManager.js', ['PromptManager']),
-        loadOmission: () => load('/scripts/tauri/generation-params/omission.js', [
-            'applyParamOmissions',
-            'getEffectiveGenerationSettings',
-        ]),
+        loadOmission: () => loadOptional('/scripts/tauri/generation-params/omission.js'),
         loadWorldInfo: async () => {
             const [world, persistence] = await Promise.all([
                 load('/scripts/world-info.js', [
-                    'getWorldInfoSettings',
                     'world_info_position',
                     'world_info_logic',
                     'world_info_insertion_strategy',
                     'wi_anchor_position',
                 ]),
-                load('/scripts/world-info-persistence.js', ['loadWorldInfo']),
+                loadOptional('/scripts/world-info-persistence.js'),
             ]);
-            return { ...world, loadWorldInfo: persistence.loadWorldInfo };
+            const loadWorldInfo = typeof persistence?.loadWorldInfo === 'function'
+                ? persistence.loadWorldInfo
+                : world.loadWorldInfo;
+            if (typeof loadWorldInfo !== 'function') {
+                throw new Error('TauriTavern 缺少 world-info loadWorldInfo 接口');
+            }
+            return { ...world, loadWorldInfo };
         },
-        loadMacros: () => load('/scripts/macros/macro-system.js', ['captureContext', 'evaluateWithContext', 'macros']),
+        loadMacros: async () => {
+            const publicMacros = typeof ctx === 'function' ? ctx()?.macros : null;
+            if (hasMacroFunctions(publicMacros)) {
+                return assertExports('SillyTavern.getContext().macros', publicMacros, [
+                    'captureContext',
+                    'evaluateWithContext',
+                ]);
+            }
+            try {
+                const mod = await load('/scripts/macros/macro-system.js', [
+                    'captureContext',
+                    'evaluateWithContext',
+                ]);
+                if (!hasMacroFunctions(mod)) {
+                    throw new Error('宏接口缺少可调用方法');
+                }
+                return mod;
+            } catch (error) {
+                throw new Error('当前 TT 版本宏接口过旧，暂不支持隔离生成', { cause: error });
+            }
+        },
         loadRegex: async () => {
             const [engine, gated] = await Promise.all([
                 load('/scripts/extensions/regex/engine.js', [
@@ -90,12 +118,14 @@ export function createTtContracts({ loadModule = path => import(path) } = {}) {
         loadPower: () => load('/scripts/power-user.js', ['power_user', 'fixMarkdown', 'persona_description_positions']),
         loadShowdownExtras: async () => {
             const [underscore, exclusion, patch] = await Promise.all([
-                load('/scripts/showdown-underscore.js', ['markdownUnderscoreExt']),
+                loadOptional('/scripts/showdown-underscore.js'),
                 loadOptional('/scripts/showdown-exclusion.js'),
                 loadOptional('/scripts/util/showdown-patch.js'),
             ]);
             return {
-                markdownUnderscoreExt: underscore.markdownUnderscoreExt,
+                markdownUnderscoreExt: typeof underscore?.markdownUnderscoreExt === 'function'
+                    ? underscore.markdownUnderscoreExt
+                    : null,
                 markdownExclusionExt: exclusion?.markdownExclusionExt ?? null,
                 addShowdownPatch: patch?.addShowdownPatch ?? null,
             };
@@ -107,11 +137,8 @@ export function createTtContracts({ loadModule = path => import(path) } = {}) {
             'getStringHash',
             'getCharaFilename',
         ]),
-        loadReasoning: () => load('/scripts/reasoning.js', [
-            'extractReasoningFromData',
-            'extractReasoningSignatureFromData',
-        ]),
-        loadSse: () => load('/scripts/sse-stream.js', ['default']),
+        loadReasoning: () => loadOptional('/scripts/reasoning.js'),
+        loadSse: () => loadOptional('/scripts/sse-stream.js'),
         loadConstants: () => load('/scripts/constants.js', ['inject_ids', 'IGNORE_SYMBOL']),
         loadExtensions: () => load('/scripts/extensions.js', ['extension_settings']),
         loadPersonas: () => loadOptional('/scripts/personas.js'),

@@ -67,20 +67,40 @@ test('宿主探测与 ABI/超时/异常降级矩阵', async () => {
     assert.equal(wrongAbiHost.kind, 'tauritavern');
     assert.equal(wrongAbiHost.abiSupported, false);
     const wrongAbiAdapter = await resolveHostAdapter({
+        ctx: () => ({ getRequestHeaders: () => ({}), uuidv4: () => 'u-abi' }),
         host: wrongAbiHost,
         importAdapter: async () => { imported = true; return {}; },
     });
     assert.equal(imported, false);
     assert.equal(wrongAbiAdapter.degraded, true);
     assert.equal(wrongAbiAdapter.reason, 'unsupported_abi');
-    assert.equal(wrongAbiAdapter.files.isReadOnly(), true);
-    await assert.rejects(() => wrongAbiAdapter.prepareRequest(), err => err instanceof PlaygroundError && err.code === 'host_adapter_degraded');
+    assert.equal(wrongAbiAdapter.files.isReadOnly(), false);
+    await assert.rejects(() => wrongAbiAdapter.prepareRequest(), err => err instanceof PlaygroundError && err.code === 'host_adapter_degraded' && /版本过旧/.test(err.message));
     await assert.rejects(() => wrongAbiAdapter.fetchModels(), err => err instanceof PlaygroundError && err.code === 'host_adapter_degraded');
-    await assert.rejects(() => wrongAbiAdapter.files.writeFile('a.json', '{}'), /只读降级模式/);
     const autoRegex = await wrongAbiAdapter.loadRegex({ avatar: 'a.png', name: 'A' });
     assert.equal(autoRegex.degraded, true);
     assert.equal(autoRegex.runRegexScript({}, '原文'), '原文');
-    await assert.rejects(() => wrongAbiAdapter.loadRegex({ avatar: 'a.png', name: 'A' }, { manual: true }), /降级模式/);
+    await assert.rejects(() => wrongAbiAdapter.loadRegex({ avatar: 'a.png', name: 'A' }, { manual: true }), /版本过旧/);
+
+    const legacyAbiV1Host = detectHost({ __TAURITAVERN__: { abiVersion: 1, ready: Promise.resolve() } });
+    assert.equal(legacyAbiV1Host.kind, 'tauritavern');
+    assert.equal(legacyAbiV1Host.abiSupported, false);
+    const legacyAbiV1Adapter = await resolveHostAdapter({
+        host: legacyAbiV1Host,
+        importAdapter: async () => { imported = true; return {}; },
+    });
+    assert.equal(legacyAbiV1Adapter.degraded, true);
+    assert.equal(legacyAbiV1Adapter.reason, 'unsupported_abi');
+
+    const legacyTauriRunningHost = detectHost({ __TAURI_RUNNING__: true });
+    assert.equal(legacyTauriRunningHost.kind, 'tauritavern');
+    assert.equal(legacyTauriRunningHost.abiSupported, false);
+    const legacyTauriRunningAdapter = await resolveHostAdapter({
+        host: legacyTauriRunningHost,
+        importAdapter: async () => { imported = true; return {}; },
+    });
+    assert.equal(legacyTauriRunningAdapter.degraded, true);
+    assert.equal(legacyTauriRunningAdapter.reason, 'unsupported_abi');
 
     const hangingHost = detectHost({ __TAURITAVERN__: { abiVersion: SUPPORTED_TAURITAVERN_ABI, ready: new Promise(() => {}) } });
     const timedOut = await waitForHostReady(hangingHost, { timeoutMs: 25 });
@@ -291,14 +311,15 @@ test('降级态下未调用 refresh 且角色缺头像时 sync 不误清除 degr
     assert.equal(synced.cache.some(entry => entry.degraded === true), true);
 });
 
-test('降级只读壳支持主文件损坏时从备份恢复且瞬时 500 不误回退旧备份', async () => {
+test('降级壳在非 Web Host 下保留本地读写与备份恢复，仅在 Web Host 时切换只读', async () => {
     const store = new Map([
         ['teahouse-manuscripts.json', '{truncated'],
         ['teahouse-manuscripts.backup.json', JSON.stringify({ format: 1, entries: [{ id: 'local:1' }] })],
     ]);
     let fail500 = false;
+    let webHostMode = false;
     const origFetch = globalThis.fetch;
-    globalThis.fetch = async url => {
+    globalThis.fetch = async (url, init = {}) => {
         if (url === '/user/files/teahouse-manuscripts.json' && fail500) {
             return new Response('server busy', { status: 500 });
         }
@@ -307,18 +328,43 @@ test('降级只读壳支持主文件损坏时从备份恢复且瞬时 500 不误
             if (!store.has(name)) return new Response('', { status: 404 });
             return new Response(store.get(name), { status: 200 });
         }
+        if (url === '/api/files/upload') {
+            if (webHostMode) {
+                return new Response('Web Host does not support upload_user_file', { status: 500 });
+            }
+            const body = JSON.parse(init.body);
+            store.set(body.name, Buffer.from(body.data, 'base64').toString('utf8'));
+            return new Response('{}', { status: 200 });
+        }
+        if (url === '/api/files/delete') {
+            const body = JSON.parse(init.body);
+            store.delete(body.path.replace(/^user\/files\//, ''));
+            return new Response('{}', { status: 200 });
+        }
         return new Response('', { status: 404 });
     };
     try {
         const degraded = createDegradedHostAdapter({
             ctx: () => ({ getRequestHeaders: () => ({}), uuidv4: () => 'u1' }),
-            reason: 'adapter_init_failed',
+            reason: 'unsupported_abi',
         });
+        assert.equal(degraded.files.isReadOnly(), false);
         const recovered = await degraded.files.readJsonWithBackup('teahouse-manuscripts.json', v => v);
         assert.deepEqual(recovered, { format: 1, entries: [{ id: 'local:1' }] });
 
+        await degraded.files.writeValidatedJson('teahouse-manuscripts.json', { format: 1, entries: [{ id: 'local:2' }] });
+        assert.deepEqual(
+            JSON.parse(store.get('teahouse-manuscripts.json')),
+            { format: 1, entries: [{ id: 'local:2' }] },
+        );
+
         fail500 = true;
         await assert.rejects(() => degraded.files.readJsonWithBackup('teahouse-manuscripts.json', v => v), /HTTP 500/);
+        fail500 = false;
+
+        webHostMode = true;
+        await assert.rejects(() => degraded.files.writeFile('readonly.json', '{}'), err => err.code === 'host_read_only');
+        assert.equal(degraded.files.isReadOnly(), true);
     } finally {
         globalThis.fetch = origFetch;
     }

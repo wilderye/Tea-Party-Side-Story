@@ -311,9 +311,22 @@ function createSyntheticTtModules(overrides = {}) {
         },
         '/scripts/world-info.js': {
             getWorldInfoSettings: () => ({ world_info_depth: 2, world_info_budget: 25 }),
-            world_info_position: WI_POSITION,
+            world_info_position: {
+                before: WI_POSITION.BEFORE,
+                after: WI_POSITION.AFTER,
+                ANTop: WI_POSITION.AN_TOP,
+                ANBottom: WI_POSITION.AN_BOTTOM,
+                atDepth: WI_POSITION.AT_DEPTH,
+                EMTop: WI_POSITION.EM_TOP,
+                EMBottom: WI_POSITION.EM_BOTTOM,
+                outlet: WI_POSITION.OUTLET,
+            },
             world_info_logic: WI_LOGIC,
-            world_info_insertion_strategy: WI_STRATEGY,
+            world_info_insertion_strategy: {
+                evenly: WI_STRATEGY.EVENLY,
+                character_first: WI_STRATEGY.CHARACTER_FIRST,
+                global_first: WI_STRATEGY.GLOBAL_FIRST,
+            },
             wi_anchor_position: { before: 0, after: 1 },
             selected_world_info: [],
             world_info: { charLore: [] },
@@ -1350,4 +1363,367 @@ test('真实 TT 源码模块契约校验（当提供 TAURITAVERN_SRC_DIR 时执�
     const payload = { temperature: 0.7, top_p: 0.9 };
     applyParamOmissions(payload, effective);
     assert.equal('top_p' in payload, false);
+});
+
+test('存储超时与挂起传输：AbortSignal 立即清理且不堵死其他文件写入队列', async () => {
+    const store = new Map();
+    let hangForever = false;
+    let hangWithAbort = false;
+    let readWaitMs = 0;
+
+    const storage = createTtStorage({
+        getHeaders: () => ({ 'Content-Type': 'application/json' }),
+        uuid: () => 'u-timeout',
+        timeoutMs: 35,
+        fetchImpl: async (url, init = {}) => {
+            if (url.startsWith('/user/files/')) {
+                const name = url.slice('/user/files/'.length);
+                const started = Date.now();
+                readWaitMs = Date.now() - started;
+                if (!store.has(name)) return new Response('', { status: 404 });
+                return new Response(store.get(name), { status: 200 });
+            }
+            if (url === '/api/files/upload') {
+                const body = JSON.parse(init.body);
+                if (body.name === 'abortable.json' && hangWithAbort) {
+                    return await new Promise((_resolve, reject) => {
+                        init.signal?.addEventListener('abort', () => reject(init.signal.reason ?? new DOMException('Aborted', 'AbortError')), { once: true });
+                    });
+                }
+                if (body.name === 'hung.json' && hangForever) {
+                    return await new Promise(() => {});
+                }
+                store.set(body.name, Buffer.from(body.data, 'base64').toString('utf8'));
+                return new Response('{}', { status: 200 });
+            }
+            return new Response('', { status: 404 });
+        },
+    });
+
+    hangWithAbort = true;
+    await assert.rejects(() => storage.files.writeFile('abortable.json', 'a'), err => err.name === 'TimeoutError' || err.name === 'AbortError');
+    hangWithAbort = false;
+    const readStarted = Date.now();
+    assert.equal(await storage.files.readFile('abortable.json'), null);
+    assert.ok(Date.now() - readStarted < 30, 'abort 后读盘核实不应再等待一个完整超时周期');
+    assert.ok(readWaitMs < 30);
+
+    hangForever = true;
+    await assert.rejects(() => storage.files.writeFile('hung.json', 'v1'), err => err.name === 'TimeoutError');
+    await assert.rejects(() => storage.files.writeFile('hung.json', 'v2'), err => err.name === 'TimeoutError');
+    await storage.files.writeFile('other.json', 'ok');
+    assert.equal(store.get('other.json'), 'ok');
+});
+
+test('老版本 TT 兼容矩阵：公开 macros 入口、缺省模块降级与旧宏接口明确报错', async () => {
+    const publicMacroCtx = {
+        macros: {
+            captureContext: () => ({ engine: 'new', now: 42 }),
+            evaluateWithContext: (text, context) => String(text ?? '').replace(/\{\{char\}\}/g, context.names.char),
+        },
+    };
+    const requestedPaths = [];
+    const { modules: baseMods } = createSyntheticTtModules();
+    delete baseMods['/scripts/macros/macro-system.js'];
+    delete baseMods['/scripts/tauri/generation-params/omission.js'];
+    delete baseMods['/scripts/world-info-persistence.js'];
+    delete baseMods['/scripts/sse-stream.js'];
+    delete baseMods['/scripts/reasoning.js'];
+    delete baseMods['/scripts/showdown-underscore.js'];
+    delete baseMods['/scripts/tauri/regex/gated-replace.js'];
+    baseMods['/scripts/world-info.js'] = {
+        ...baseMods['/scripts/world-info.js'],
+        loadWorldInfo: async () => ({
+            entries: {
+                1: { uid: 1, key: ['剑'], content: '旧版世界书词条', order: 10, position: WI_POSITION.BEFORE },
+            },
+        }),
+    };
+
+    const legacyContracts = createTtContracts({
+        ctx: () => publicMacroCtx,
+        loadModule: async modulePath => {
+            requestedPaths.push(modulePath);
+            if (!Object.hasOwn(baseMods, modulePath)) throw new Error(`Missing ${modulePath}`);
+            return baseMods[modulePath];
+        },
+    });
+    const loadedMacros = await legacyContracts.loadMacros();
+    assert.equal(loadedMacros, publicMacroCtx.macros);
+    assert.equal(requestedPaths.includes('/scripts/macros/macro-system.js'), false);
+
+    const legacyReasoningOnly = {
+        ...baseMods,
+        '/scripts/reasoning.js': {
+            extractReasoningFromData: data => data?.choices?.[0]?.message?.reasoning ?? '',
+        },
+    };
+    const partialContracts = createTtContracts({
+        ctx: () => publicMacroCtx,
+        loadModule: async modulePath => {
+            if (!Object.hasOwn(legacyReasoningOnly, modulePath)) throw new Error(`Missing ${modulePath}`);
+            return legacyReasoningOnly[modulePath];
+        },
+    });
+
+    let sentPayload = null;
+    const fetchImpl = async (url, init) => {
+        if (String(url).startsWith('/api/tokenizers/openai/count-batch')) {
+            const list = JSON.parse(init.body);
+            return new Response(JSON.stringify({ token_counts: list.map(() => 6) }), { status: 200 });
+        }
+        if (url === '/api/backends/chat-completions/generate') {
+            sentPayload = JSON.parse(init.body);
+            return new Response(JSON.stringify({
+                choices: [{ message: { content: '非流式兼容回复', reasoning: '保留思考' } }],
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response('{}', { status: 200 });
+    };
+
+    const ctx = () => ({
+        ...publicMacroCtx,
+        name1: '旅人',
+        characterId: 0,
+        characters: [{ avatar: 'alice.png', name: 'Alice', description: 'Desc', data: {} }],
+        eventSource: { on() {}, removeListener() {}, emit: async () => {} },
+        eventTypes: {},
+        getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+        extractMessageFromData: data => data?.choices?.[0]?.message?.content ?? '',
+        uuidv4: () => 'uuid-legacy',
+    });
+
+    let adapter;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = fetchImpl;
+    try {
+        adapter = await createTauriTavernAdapter({
+            ctx,
+            loadModule: async p => {
+                if (!Object.hasOwn(baseMods, p)) throw new Error(`Missing ${p}`);
+                return baseMods[p];
+            },
+            fetchImpl,
+        });
+        assert.equal(adapter.degraded, false);
+        assert.ok(adapter.renderer);
+        const regexEngine = await adapter.loadRegex({ avatar: 'alice.png', name: 'Alice' });
+        assert.equal(regexEngine.runRegexScript({ findRegex: '/a/', replaceString: 'b' }, 'a'), 'b');
+
+        const preparer = createTauriTavernPreparer(ctx, { contracts: partialContracts, fetchImpl });
+        const req = await preparer({
+            prompt: '拔剑',
+            environment: {
+                independent: true,
+                noChat: true,
+                character: { avatar: 'alice.png', name: 'Alice' },
+                characterCard: { avatar: 'alice.png', name: 'Alice', data: { extensions: { world: 'LegacyBook' } } },
+                context: { chatId: '', characterName: 'Alice' },
+                api: { mode: 'custom', url: 'https://custom.example/v1', key: '', model: 'm1' },
+                tavern: {
+                    settings: { openai_max_context: 4096, openai_max_tokens: 512, omitted_params: ['top_p'] },
+                    power: {},
+                    name1: '旅人',
+                    name2: 'Alice',
+                    model: 'm1',
+                },
+                chat: [],
+                ignoredMessages: [],
+                unfinishedMessageId: -1,
+                characterId: 0,
+                sourceCharacterId: 0,
+            },
+            signal: new AbortController().signal,
+        });
+        const out = await req.send({ signal: new AbortController().signal, resultId: 'r-legacy' });
+        assert.equal(out, '非流式兼容回复');
+        assert.equal(sentPayload.stream, false);
+        assert.match(sentPayload.messages.map(m => m.content).join('\n'), /旧版世界书词条/);
+    } finally {
+        globalThis.fetch = origFetch;
+        await adapter?.dispose?.();
+    }
+
+    const tooOldContracts = createTtContracts({
+        ctx: () => ({}),
+        loadModule: async () => ({}),
+    });
+    await assert.rejects(() => tooOldContracts.loadMacros(), /当前 TT 版本宏接口过旧，暂不支持隔离生成/);
+});
+
+test('模板展开长度守卫：超限拦截、leadingSystemPrompt 边界、多模态不发送图片 base64 与无模板零额外分词', async () => {
+    const tokenizerCalls = [];
+    const { contracts } = createSyntheticTtModules();
+    const fetchImpl = async (url, init) => {
+        if (String(url).startsWith('/api/tokenizers/openai/count-batch')) {
+            const list = JSON.parse(init.body);
+            tokenizerCalls.push(list);
+            return new Response(JSON.stringify({
+                token_counts: list.map(m => {
+                    const text = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+                    return Math.ceil(text.length / 2) + 2;
+                }),
+            }), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
+    };
+    const ctx = () => ({
+        name1: '旅人',
+        characterId: 0,
+        characters: [{ avatar: 'alice.png', name: 'Alice', description: '', data: {} }],
+        eventSource: { on() {}, removeListener() {}, emit: async () => {} },
+        eventTypes: {},
+        getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+        extractMessageFromData: data => data?.choices?.[0]?.message?.content ?? '',
+        uuidv4: () => 'uuid-guard',
+    });
+
+    let expandedText = 'X'.repeat(40);
+    const templateHost = {
+        prepareContext: async env => env,
+        compileTemplate: src => async () => src.replace('<%= expand %>', expandedText),
+    };
+    const origLodash = globalThis._;
+    globalThis._ = {
+        get: (obj, keyPath, def) => String(keyPath).split('.').reduce((acc, k) => acc?.[k], obj) ?? def,
+        set: (obj, keyPath, val) => { obj[keyPath] = val; },
+        cloneDeep: v => structuredClone(v),
+        cloneDeepWith: v => structuredClone(v),
+        isPlainObject: v => Boolean(v && typeof v === 'object' && !Array.isArray(v)),
+        mergeWith: (a, b) => Object.assign(a, b),
+    };
+    try {
+        const preparer = createTauriTavernPreparer(ctx, { contracts, fetchImpl, templateHost });
+        await preparer.ready();
+
+        const makeEnv = ({ maxContext = 80, playPrompt = '', templateEnabled = true } = {}) => ({
+            independent: true,
+            noChat: true,
+            character: { avatar: 'alice.png', name: 'Alice' },
+            characterCard: { avatar: 'alice.png', name: 'Alice', data: {} },
+            context: { chatId: '', characterName: 'Alice' },
+            api: { mode: 'custom', url: 'https://custom.example/v1', key: '', model: 'm1' },
+            playPrompt,
+            playPromptPosition: 'start',
+            tavern: {
+                settings: { openai_max_context: maxContext, openai_max_tokens: 10 },
+                power: {},
+                name1: '旅人',
+                name2: 'Alice',
+                model: 'm1',
+                templateFeatures: { enabled: templateEnabled, generate_enabled: templateEnabled },
+            },
+            chat: [],
+            ignoredMessages: [],
+            unfinishedMessageId: -1,
+            characterId: 0,
+            sourceCharacterId: 0,
+        });
+
+        await assert.rejects(
+            () => preparer({ prompt: '<%= expand %>', environment: makeEnv({ maxContext: 50, playPrompt: '12345678901234567890' }), signal: new AbortController().signal }),
+            err => err instanceof PlaygroundError && err.code === 'token_budget_exceeded',
+        );
+
+        const callsBeforePlain = tokenizerCalls.length;
+        await preparer({ prompt: '普通无模板输入', environment: makeEnv({ maxContext: 500 }), signal: new AbortController().signal });
+        const plainTokenBatches = tokenizerCalls.slice(callsBeforePlain);
+        assert.ok(plainTokenBatches.every(batch => !batch.some(m => String(m.content).includes('X'.repeat(20)))));
+
+        const { contracts: mediaContracts } = createSyntheticTtModules();
+        const openaiMod = await mediaContracts.loadOpenAI();
+        const origCreate = openaiMod.Message.createAsync;
+        openaiMod.Message.createAsync = async (role, content, id, th) => {
+            const msg = await origCreate(role, content, id, th);
+            if (id && id.startsWith('chatHistory-')) {
+                msg.content = [
+                    { type: 'text', text: content },
+                    { type: 'image_url', image_url: { url: 'data:image/png;base64,SECRET_BASE64_IMAGE_DATA' } },
+                ];
+                msg.tokens += 85;
+            }
+            return msg;
+        };
+
+        const mediaTokenizerCalls = [];
+        const mediaFetch = async (url, init) => {
+            if (String(url).startsWith('/api/tokenizers/openai/count-batch')) {
+                const list = JSON.parse(init.body);
+                mediaTokenizerCalls.push(list);
+                return new Response(JSON.stringify({
+                    token_counts: list.map(m => Math.ceil(String(m.content || '').length / 2) + 2),
+                }), { status: 200 });
+            }
+            return new Response('{}', { status: 200 });
+        };
+        const mediaPreparer = createTauriTavernPreparer(ctx, { contracts: mediaContracts, fetchImpl: mediaFetch, templateHost });
+        expandedText = 'SHORT';
+        await mediaPreparer({ prompt: '<%= expand %>', environment: makeEnv({ maxContext: 300 }), signal: new AbortController().signal });
+        assert.equal(
+            mediaTokenizerCalls.flat().some(m => JSON.stringify(m).includes('SECRET_BASE64_IMAGE_DATA')),
+            false,
+            '多模态消息不得将图片 base64 发往文本分词接口',
+        );
+
+        expandedText = 'X'.repeat(80);
+        await assert.rejects(
+            () => mediaPreparer({ prompt: '<%= expand %>', environment: makeEnv({ maxContext: 140 }), signal: new AbortController().signal }),
+            err => err instanceof PlaygroundError && err.code === 'token_budget_exceeded',
+        );
+    } finally {
+        globalThis._ = origLodash;
+    }
+});
+
+test('世界书对齐：未 trim 装饰器、零/负权重包容组、消息首尾空白裁剪、countText 无 role/full=true 与超限早停不耗随机数', async () => {
+    assert.deepEqual(parseWorldInfoDecorators('  @@activate\n正文'), [[], '  @@activate\n正文']);
+    assert.deepEqual(parseWorldInfoDecorators('@@unknown\n@@@activate\n正文'), [['@@activate'], '正文']);
+
+    const tokenPayloads = [];
+    const tc = createTtTokenCounter({
+        getHeaders: () => ({}),
+        model: 'gpt-4o',
+        fetchImpl: async (_url, init) => {
+            const body = JSON.parse(init.body);
+            tokenPayloads.push(body);
+            return new Response(JSON.stringify({ token_counts: body.map(() => 10) }), { status: 200 });
+        },
+    });
+    assert.equal(await tc.countText('hello'), 10);
+    assert.deepEqual(tokenPayloads[0], [{ content: 'hello' }]);
+
+    let randomCalls = 0;
+    let countCalls = 0;
+    const negGroupBook = {
+        entries: {
+            1: { uid: 1, key: ['触发'], content: '负权重A', group: 'neg', groupWeight: -10, order: 30, position: WI_POSITION.BEFORE },
+            2: { uid: 2, key: ['触发'], content: '负权重B', group: 'neg', groupWeight: -20, order: 20, position: WI_POSITION.BEFORE },
+            3: { uid: 3, key: ['/^\x01触发$/'], content: '首尾空白正则命中', order: 25, position: WI_POSITION.BEFORE },
+            4: { uid: 4, key: ['触发'], content: '超预算且带概率的超长内容', useProbability: true, probability: 50, order: 5, position: WI_POSITION.BEFORE },
+            5: { uid: 5, key: ['触发'], content: '忽略预算免计数', ignoreBudget: true, order: 1, position: WI_POSITION.BEFORE },
+            6: { uid: 6, key: ['触发'], content: '已超预算后应跳过随机骰子', useProbability: true, probability: 50, order: 3, position: WI_POSITION.BEFORE },
+        },
+    };
+    const res = await scanTtWorldInfo({
+        chat: ['  触发  '],
+        maxContext: 100,
+        settings: { world_info_depth: 2, world_info_budget: 25, world_info_budget_cap: 25 },
+        booksByScope: { global: ['Neg'], chat: [], persona: [], character: [] },
+        loadBook: async () => negGroupBook,
+        countTextTokens: async text => {
+            countCalls++;
+            return text.length;
+        },
+        random: () => {
+            randomCalls++;
+            return 0.1;
+        },
+    });
+    assert.match(res.worldInfoBefore, /负权重A/);
+    assert.match(res.worldInfoBefore, /负权重B/);
+    assert.match(res.worldInfoBefore, /首尾空白正则命中/);
+    assert.match(res.worldInfoBefore, /忽略预算免计数/);
+    assert.doesNotMatch(res.worldInfoBefore, /超预算且带概率|已超预算后应跳过随机骰子/);
+    assert.equal(randomCalls, 2, '包容组 1 次 + 触发超限条 1 次，已超限后条目不消耗 random()');
+    assert.equal(countCalls, 4, 'ignoreBudget 与已超限后条目不调用 countTextTokens');
 });

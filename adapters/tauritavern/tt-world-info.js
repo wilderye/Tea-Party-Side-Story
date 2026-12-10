@@ -1,6 +1,6 @@
 import { resolveCharaFilename } from './tt-note.js';
 
-const KNOWN_DECORATORS = new Set(['@@activate', '@@dont_activate']);
+const KNOWN_DECORATORS = ['@@activate', '@@dont_activate'];
 const MATCHER = '\x01';
 const JOINER = `\n${MATCHER}`;
 const DEFAULT_DEPTH = 4;
@@ -37,6 +37,11 @@ const SCAN_STATE = {
     MIN_ACTIVATIONS: 3,
 };
 
+function isKnownDecorator(line) {
+    const candidate = line.startsWith('@@@') ? line.slice(1) : line;
+    return KNOWN_DECORATORS.some(prefix => candidate.startsWith(prefix));
+}
+
 export function parseWorldInfoDecorators(content) {
     const text = String(content ?? '');
     if (!text.startsWith('@@')) return [[], text];
@@ -46,19 +51,11 @@ export function parseWorldInfoDecorators(content) {
     let fallbacked = false;
 
     for (let index = 0; index < lines.length; index++) {
-        const line = lines[index].trim();
-        if (line.startsWith('@@@')) {
-            if (!fallbacked) continue;
-            const candidate = line.slice(1);
-            if (KNOWN_DECORATORS.has(candidate)) {
-                decorators.push(candidate);
-                fallbacked = false;
-            }
-            continue;
-        }
+        const line = lines[index];
         if (line.startsWith('@@')) {
-            if (KNOWN_DECORATORS.has(line)) {
-                decorators.push(line);
+            if (line.startsWith('@@@') && !fallbacked) continue;
+            if (isKnownDecorator(line)) {
+                decorators.push(line.startsWith('@@@') ? line.slice(1) : line);
                 fallbacked = false;
             } else {
                 fallbacked = true;
@@ -105,7 +102,7 @@ function matchKeyInHaystack(haystack, needle, entry, settings) {
     return source.includes(target);
 }
 
-function scoreEntryInHaystack(haystack, entry, settings) {
+function scoreEntryInHaystack(haystack, entry, settings, wiLogic = WI_LOGIC) {
     let primaryScore = 0;
     let secondaryScore = 0;
     const keys = Array.isArray(entry.key) ? entry.key : [];
@@ -115,16 +112,16 @@ function scoreEntryInHaystack(haystack, entry, settings) {
         if (key && matchKeyInHaystack(haystack, key, entry, settings)) primaryScore++;
     }
 
-    const logic = Number(entry.selectiveLogic ?? WI_LOGIC.AND_ANY);
+    const logic = Number(entry.selectiveLogic ?? wiLogic.AND_ANY);
     let secondaryMatches = 0;
     for (const key of secondary) {
         if (key && matchKeyInHaystack(haystack, key, entry, settings)) secondaryMatches++;
     }
 
     if (entry.selective && secondary.length) {
-        if (logic === WI_LOGIC.AND_ANY) {
+        if (logic === wiLogic.AND_ANY) {
             secondaryScore = secondaryMatches;
-        } else if (logic === WI_LOGIC.AND_ALL && secondaryMatches === secondary.length) {
+        } else if (logic === wiLogic.AND_ALL && secondaryMatches === secondary.length) {
             secondaryScore = secondaryMatches;
         }
     }
@@ -132,7 +129,7 @@ function scoreEntryInHaystack(haystack, entry, settings) {
     return primaryScore + secondaryScore;
 }
 
-function matchEntryKeys(haystack, entry, evaluate, settings) {
+function matchEntryKeys(haystack, entry, evaluate, settings, wiLogic = WI_LOGIC) {
     const primaryKeys = (Array.isArray(entry.key) ? entry.key : [])
         .map(key => evaluate(String(key ?? '')).trim())
         .filter(Boolean);
@@ -146,17 +143,17 @@ function matchEntryKeys(haystack, entry, evaluate, settings) {
         .filter(Boolean);
     if (!entry.selective || !secondaryKeys.length) return true;
 
-    const logic = Number(entry.selectiveLogic ?? WI_LOGIC.AND_ANY);
+    const logic = Number(entry.selectiveLogic ?? wiLogic.AND_ANY);
     const matchCount = secondaryKeys.filter(key => matchKeyInHaystack(haystack, key, entry, settings)).length;
 
     switch (logic) {
-        case WI_LOGIC.AND_ANY:
+        case wiLogic.AND_ANY:
             return matchCount > 0;
-        case WI_LOGIC.NOT_ALL:
+        case wiLogic.NOT_ALL:
             return matchCount < secondaryKeys.length;
-        case WI_LOGIC.NOT_ANY:
+        case wiLogic.NOT_ANY:
             return matchCount === 0;
-        case WI_LOGIC.AND_ALL:
+        case wiLogic.AND_ALL:
             return matchCount === secondaryKeys.length;
         default:
             return matchCount > 0;
@@ -168,7 +165,8 @@ function buildHaystack({ chat, depth, entry, globalScanData, injectBuffer, recur
     const parts = [];
     const slice = chat.slice(0, depth);
     for (const item of slice) {
-        if (item) parts.push(item);
+        const trimmed = String(item ?? '').trim();
+        if (trimmed) parts.push(trimmed);
     }
     if (entry.matchPersonaDescription && globalScanData.personaDescription) parts.push(globalScanData.personaDescription);
     if (entry.matchCharacterDescription && globalScanData.characterDescription) parts.push(globalScanData.characterDescription);
@@ -249,6 +247,7 @@ function filterInclusionGroups(newEntries, {
     settings,
     getHaystack,
     random,
+    wiLogic = WI_LOGIC,
 }) {
     const groupMap = new Map();
     for (const entry of newEntries) {
@@ -291,7 +290,7 @@ function filterInclusionGroups(newEntries, {
         if (useScoring) {
             const scored = candidates.map(entry => ({
                 entry,
-                score: scoreEntryInHaystack(getHaystack(entry), entry, settings),
+                score: scoreEntryInHaystack(getHaystack(entry), entry, settings, wiLogic),
             }));
             const maxScore = Math.max(...scored.map(item => item.score));
             const nextCandidates = [];
@@ -306,24 +305,21 @@ function filterInclusionGroups(newEntries, {
         if (candidates.length <= 1) continue;
 
         const overrides = candidates.filter(entry => entry.groupOverride).sort(sortDesc);
-        let winner;
+        let winner = null;
         if (overrides.length) {
             winner = overrides[0];
         } else {
             const totalWeight = candidates.reduce((sum, entry) => sum + Number(entry.groupWeight ?? DEFAULT_WEIGHT), 0);
-            if (totalWeight <= 0) {
-                winner = candidates[0];
-            } else {
-                let roll = random() * totalWeight;
-                winner = candidates[candidates.length - 1];
-                for (const entry of candidates) {
-                    roll -= Number(entry.groupWeight ?? DEFAULT_WEIGHT);
-                    if (roll <= 0) {
-                        winner = entry;
-                        break;
-                    }
+            const roll = random() * totalWeight;
+            let currentWeight = 0;
+            for (const entry of candidates) {
+                currentWeight += Number(entry.groupWeight ?? DEFAULT_WEIGHT);
+                if (roll <= currentWeight) {
+                    winner = entry;
+                    break;
                 }
             }
+            if (!winner) continue;
         }
 
         for (const entry of candidates) {
@@ -409,10 +405,28 @@ export async function scanTtWorldInfo({
     },
     charaFilename = '',
     characterTags = null,
+    wiPosition = WI_POSITION,
+    wiLogic = WI_LOGIC,
+    wiStrategy = WI_STRATEGY,
     wiAnchorPosition = { before: 0, after: 1 },
     random = Math.random,
     signal,
 }) {
+    const pos = {
+        BEFORE: wiPosition?.before ?? wiPosition?.BEFORE ?? WI_POSITION.BEFORE,
+        AFTER: wiPosition?.after ?? wiPosition?.AFTER ?? WI_POSITION.AFTER,
+        AN_TOP: wiPosition?.ANTop ?? wiPosition?.AN_TOP ?? WI_POSITION.AN_TOP,
+        AN_BOTTOM: wiPosition?.ANBottom ?? wiPosition?.AN_BOTTOM ?? WI_POSITION.AN_BOTTOM,
+        AT_DEPTH: wiPosition?.atDepth ?? wiPosition?.AT_DEPTH ?? WI_POSITION.AT_DEPTH,
+        EM_TOP: wiPosition?.EMTop ?? wiPosition?.EM_TOP ?? WI_POSITION.EM_TOP,
+        EM_BOTTOM: wiPosition?.EMBottom ?? wiPosition?.EM_BOTTOM ?? WI_POSITION.EM_BOTTOM,
+        OUTLET: wiPosition?.outlet ?? wiPosition?.OUTLET ?? WI_POSITION.OUTLET,
+    };
+    const strat = {
+        EVENLY: wiStrategy?.evenly ?? wiStrategy?.EVENLY ?? WI_STRATEGY.EVENLY,
+        CHARACTER_FIRST: wiStrategy?.character_first ?? wiStrategy?.CHARACTER_FIRST ?? WI_STRATEGY.CHARACTER_FIRST,
+        GLOBAL_FIRST: wiStrategy?.global_first ?? wiStrategy?.GLOBAL_FIRST ?? WI_STRATEGY.GLOBAL_FIRST,
+    };
     const sortDesc = (a, b) => Number(b.order ?? 0) - Number(a.order ?? 0);
 
     async function loadScope(names) {
@@ -441,11 +455,11 @@ export async function scanTtWorldInfo({
         loadScope(booksByScope.character),
     ]);
 
-    const strategy = Number(settings.world_info_character_strategy ?? WI_STRATEGY.CHARACTER_FIRST);
+    const strategy = Number(settings.world_info_character_strategy ?? strat.CHARACTER_FIRST);
     let combined;
-    if (strategy === WI_STRATEGY.EVENLY) {
+    if (strategy === strat.EVENLY) {
         combined = [...globalLore, ...characterLore].sort(sortDesc);
-    } else if (strategy === WI_STRATEGY.GLOBAL_FIRST) {
+    } else if (strategy === strat.GLOBAL_FIRST) {
         combined = [...globalLore.sort(sortDesc), ...characterLore.sort(sortDesc)];
     } else {
         combined = [...characterLore.sort(sortDesc), ...globalLore.sort(sortDesc)];
@@ -476,7 +490,7 @@ export async function scanTtWorldInfo({
     const allActivated = new Set();
     const activatedList = [];
     const failedProbability = new Set();
-    let usedTokens = 0;
+    let allActivatedText = '';
     let overflowed = false;
 
     const delayLevels = [...new Set(
@@ -535,13 +549,15 @@ export async function scanTtWorldInfo({
                 activated = true;
             } else {
                 const haystack = haystackFor(entry);
-                if (haystack && matchEntryKeys(haystack, entry, evaluate, settings)) {
+                if (haystack && matchEntryKeys(haystack, entry, evaluate, settings, wiLogic)) {
                     activated = true;
                 }
             }
 
             if (activated) newEntries.push(entry);
         }
+
+        const textToScanTokens = allActivatedText ? await countTextTokens(allActivatedText) : 0;
 
         if (newEntries.length) {
             newEntries = filterInclusionGroups(newEntries, {
@@ -550,6 +566,7 @@ export async function scanTtWorldInfo({
                 settings,
                 getHaystack: haystackFor,
                 random,
+                wiLogic,
             });
         }
 
@@ -558,8 +575,17 @@ export async function scanTtWorldInfo({
             ...newEntries.filter(entry => !timed.isSticky(entry)),
         ];
 
-        const addedThisRound = [];
+        let newContent = '';
+        let ignoresBudget = stickyFirst.filter(entry => entry.ignoreBudget).length;
+        const successfulNewEntries = [];
+
         for (const entry of stickyFirst) {
+            ignoresBudget -= entry.ignoreBudget ? 1 : 0;
+            if (overflowed && !entry.ignoreBudget) {
+                if (ignoresBudget > 0) continue;
+                break;
+            }
+
             const isSticky = timed.isSticky(entry);
             if (!isSticky && entry.useProbability && Number(entry.probability ?? 100) < 100) {
                 if (random() * 100 > Number(entry.probability)) {
@@ -568,29 +594,29 @@ export async function scanTtWorldInfo({
                 }
             }
 
-            if (overflowed && !entry.ignoreBudget) continue;
-
             const evaluatedContent = evaluate(String(entry.content ?? ''));
-            const entryTokens = await countTextTokens(`${evaluatedContent}\n`);
-            if (!entry.ignoreBudget && usedTokens + entryTokens >= budget) {
-                overflowed = true;
-                continue;
-            }
-            if (!entry.ignoreBudget) usedTokens += entryTokens;
-
             entry.evaluatedContent = evaluatedContent;
+            successfulNewEntries.push(entry);
+            newContent += `${evaluatedContent}\n`;
+
+            if (!entry.ignoreBudget) {
+                const newContentTokens = await countTextTokens(newContent);
+                if ((textToScanTokens + newContentTokens) >= budget) {
+                    overflowed = true;
+                    continue;
+                }
+            }
+
             allActivated.add(entry);
             activatedList.push(entry);
-            addedThisRound.push(entry);
-            if (!entry.preventRecursion && evaluatedContent) {
-                recurseBuffer.push(evaluatedContent);
-            }
         }
 
+        const successfulNewEntriesForRecursion = successfulNewEntries.filter(entry => !entry.preventRecursion);
+
         let nextScanState = SCAN_STATE.NONE;
-        if (recursiveEnabled && !overflowed && addedThisRound.some(entry => !entry.preventRecursion && entry.evaluatedContent)) {
+        if (recursiveEnabled && !overflowed && successfulNewEntriesForRecursion.length) {
             nextScanState = SCAN_STATE.RECURSION;
-        } else if (scanState === SCAN_STATE.MIN_ACTIVATIONS && recursiveEnabled && !overflowed && recurseBuffer.length && addedThisRound.length) {
+        } else if (scanState === SCAN_STATE.MIN_ACTIVATIONS && recursiveEnabled && !overflowed && recurseBuffer.length) {
             nextScanState = SCAN_STATE.RECURSION;
         }
 
@@ -608,6 +634,16 @@ export async function scanTtWorldInfo({
             nextScanState = SCAN_STATE.RECURSION;
         }
 
+        if (nextScanState !== SCAN_STATE.NONE) {
+            const text = successfulNewEntriesForRecursion
+                .map(entry => entry.evaluatedContent ?? '')
+                .join('\n');
+            if (text) {
+                recurseBuffer.push(text);
+                allActivatedText = `${text}\n${allActivatedText}`;
+            }
+        }
+
         scanState = nextScanState;
     }
 
@@ -621,31 +657,31 @@ export async function scanTtWorldInfo({
     const outletEntries = {};
 
     for (const entry of orderedActivated) {
-        const position = Number(entry.position ?? WI_POSITION.BEFORE);
-        const regexDepth = position === WI_POSITION.AT_DEPTH ? Number(entry.depth ?? DEFAULT_DEPTH) : null;
+        const position = Number(entry.position ?? pos.BEFORE);
+        const regexDepth = position === pos.AT_DEPTH ? Number(entry.depth ?? DEFAULT_DEPTH) : null;
         const processed = runWorldInfoRegex(entry.evaluatedContent ?? '', regexDepth);
         if (!processed) continue;
 
         switch (position) {
-            case WI_POSITION.BEFORE:
+            case pos.BEFORE:
                 beforeList.unshift(processed);
                 break;
-            case WI_POSITION.AFTER:
+            case pos.AFTER:
                 afterList.unshift(processed);
                 break;
-            case WI_POSITION.AN_TOP:
+            case pos.AN_TOP:
                 anBefore.unshift(processed);
                 break;
-            case WI_POSITION.AN_BOTTOM:
+            case pos.AN_BOTTOM:
                 anAfter.unshift(processed);
                 break;
-            case WI_POSITION.EM_TOP:
+            case pos.EM_TOP:
                 worldInfoExamples.unshift({ position: wiAnchorPosition.before, content: processed });
                 break;
-            case WI_POSITION.EM_BOTTOM:
+            case pos.EM_BOTTOM:
                 worldInfoExamples.unshift({ position: wiAnchorPosition.after, content: processed });
                 break;
-            case WI_POSITION.AT_DEPTH: {
+            case pos.AT_DEPTH: {
                 const depth = Number(entry.depth ?? DEFAULT_DEPTH);
                 const role = Number(entry.role ?? 0);
                 const key = `${depth}:${role}`;
@@ -653,7 +689,7 @@ export async function scanTtWorldInfo({
                 depthGroups.get(key).entries.unshift(processed);
                 break;
             }
-            case WI_POSITION.OUTLET: {
+            case pos.OUTLET: {
                 const outletName = String(entry.outletName ?? '').trim();
                 if (!outletName) break;
                 if (!outletEntries[outletName]) outletEntries[outletName] = [];
