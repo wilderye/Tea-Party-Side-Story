@@ -385,6 +385,10 @@ dialog.popup.teahouse-dialog:has(#teahouse-panel-host) .popup-content { width:10
 .teahouse-settings-controls { display:flex; flex-direction:column; gap:8px; padding:8px 0; }
 .teahouse-settings-controls .checkbox_label { margin:0; }
 .teahouse-settings-controls .menu_button { width:fit-content; white-space:nowrap; }
+.teahouse-plugin-update { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }
+.teahouse-update-new { color:#e53935; font-size:12px; font-weight:700; }
+.teahouse-settings .inline-drawer-header .teahouse-update-new { margin-inline-start:8px; }
+.teahouse-plugin-update [hidden],.teahouse-settings .teahouse-update-new[hidden] { display:none; }
 @media(min-width:761px) {
     #teahouse-edge { --tea-edge-tint:var(--SmartThemeBotMesBlurTintColor,var(--SmartThemeChatTintColor,#282c34)); left:0; width:20px; height:52px; border-radius:0 12px 12px 0; background:var(--tea-edge-tint); color:var(--SmartThemeBodyColor,#faf7ee); font-size:7px; filter:none; box-shadow:2px 3px 8px rgba(0,0,0,.28); transition:width .2s cubic-bezier(.16,1,.3,1),box-shadow .2s ease,opacity .15s ease; }
     @supports (color:rgb(from red r g b / 1)) {

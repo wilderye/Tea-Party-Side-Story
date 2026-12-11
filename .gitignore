@@ -25,6 +25,8 @@ tests/*
 !tests/qr-entry.test.js
 !tests/uninstall.test.js
 !tests/update-reload.test.js
+!tests/plugin-update.test.js
+!tests/plugin-update.browser.cjs
 !tests/markdown.test.js
 !tests/appearance.browser.cjs
 !tests/appearance-controls.browser.cjs

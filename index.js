@@ -10,6 +10,7 @@ import { initializeTavernRenderer, setTavernRenderer } from './play-tavern-rende
 import { initializeHelperResources } from './play-helper-resources.js';
 import { initializePlayRendering } from './play-render.js';
 import { detectHost, resolveHostAdapter } from './play-host-resolver.js';
+import { createPluginUpdater } from './plugin-update.js';
 
 const diagnostics = createDiagnostics();
 observePluginErrors(diagnostics);
@@ -47,6 +48,17 @@ let uninstalling = false;
 const packName = pack => `teahouse-${pack.sha256}.json`;
 const personalFile = 'teahouse-manuscripts.json';
 let statusTimer;
+const pluginUpdater = createPluginUpdater({ ctx, pluginUrl: import.meta.url, onError(error, phase) {
+    diagnostics.error(phase === 'updating' ? '更新插件' : '检查插件更新', error);
+    if (phase === 'updating') globalThis.toastr?.error(`茶话会小剧场更新失败：${error.status ? `HTTP ${error.status}` : error.code ?? error.name}`,
+        undefined, { escapeHtml: true });
+} });
+pluginUpdater.subscribe(() => refreshSettings());
+export async function updatePlugin() {
+    if (uninstalling || !['available', 'update-failed'].includes(pluginUpdater.getState().phase)) return;
+    await pluginUpdater.update();
+    if (pluginUpdater.getState().phase === 'updated') onUpdate();
+}
 function notify(message, kind = '', duration = kind === 'update' ? 5000 : 0) {
     clearTimeout(statusTimer);
     state.status = message; state.statusKind = kind; refreshSettings(); ui?.refreshStatus();
@@ -326,6 +338,12 @@ if (events.APP_READY) ctx().eventSource.on(events.APP_READY, syncEntrances);
 
 function refreshSettings() {
     if (!settingsSection) return;
+    const pluginPhase = pluginUpdater.getState().phase;
+    const hasPluginUpdate = ['available', 'updating', 'update-failed', 'updated'].includes(pluginPhase);
+    settingsSection.pluginNew.hidden = settingsSection.headerNew.hidden = !hasPluginUpdate;
+    settingsSection.pluginUpdate.hidden = !hasPluginUpdate;
+    settingsSection.pluginUpdate.disabled = ['updating', 'updated'].includes(pluginPhase);
+    settingsSection.pluginUpdate.textContent = pluginPhase === 'updated' ? '成功' : '更新';
     for (const [name, input] of Object.entries(settingsSection.controls)) {
         input.checked = settings[name]; input.disabled = name !== 'enabled' && !settings.enabled;
     }
@@ -350,11 +368,22 @@ if (settingsHost) {
     const section = element('div', undefined, 'teahouse-settings');
     const drawer = element('div', undefined, 'inline-drawer');
     const header = element('div', undefined, 'inline-drawer-toggle inline-drawer-header');
-    header.append(element('b', '茶话会小剧场'), element('div', undefined, 'inline-drawer-icon fa-solid fa-circle-chevron-down down'));
+    const title = element('b', '茶话会小剧场');
+    const headerNew = element('span', 'New', 'teahouse-update-new'); headerNew.hidden = true; title.append(headerNew);
+    header.append(title, element('div', undefined, 'inline-drawer-icon fa-solid fa-circle-chevron-down down'));
     const content = element('div', undefined, 'inline-drawer-content');
     const controls = element('div', undefined, 'teahouse-settings-controls');
     content.append(controls); drawer.append(header, content); section.append(drawer);
-    settingsSection = { controls: {} };
+    settingsSection = { controls: {}, headerNew };
+    const pluginRow = element('div', undefined, 'teahouse-plugin-update');
+    settingsSection.pluginVersion = element('span');
+    settingsSection.pluginNew = element('span', 'New', 'teahouse-update-new'); settingsSection.pluginNew.hidden = true;
+    settingsSection.pluginUpdate = textButton('更新', updatePlugin); settingsSection.pluginUpdate.classList.add('menu_button');
+    settingsSection.pluginUpdate.hidden = true;
+    pluginRow.append(settingsSection.pluginVersion, settingsSection.pluginNew, settingsSection.pluginUpdate); controls.append(pluginRow);
+    void request(new URL('manifest.json', import.meta.url), { cache: 'no-store' }).then(response => response.json()).then(value => {
+        settingsSection.pluginVersion.textContent = `版本：${value.version}`;
+    }).catch(error => diagnostics.error('读取插件版本', error));
     const edgeRow = element('div', undefined, 'teahouse-edge-row');
     for (const [name, label] of [['enabled','启用插件'], ['qrEnabled','快捷回复入口'], ['edgeEnabled','侧边入口']]) {
         const row = element('label', undefined, 'checkbox_label'); const input = element('input'); input.type = 'checkbox';
@@ -413,4 +442,5 @@ if (settingsHost) {
 await loaded;
 syncEntrances();
 diagnostics.info('插件初始化完成');
+void pluginUpdater.check({ background: true });
 if (settings.enabled && settings.libraryUrl) void updateLibrary();
