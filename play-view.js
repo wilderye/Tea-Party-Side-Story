@@ -1127,7 +1127,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
     }
     function refreshDisplay(character = selected ?? current) {
         if (!playground.display) return;
-        if (displayLoad?.avatar === character?.avatar && !displayLoad.settled) return displayLoad.promise;
+        if (displayLoad && displayLoad.avatar === character?.avatar && !displayLoad.settled) return displayLoad.promise;
         const request = displayLoad = { avatar: character?.avatar, settled: false };
         const started = performance.now();
         observe('开始读取显示规则', { cached: !!playground.display.isReady?.(character), character: characterKey(character) });

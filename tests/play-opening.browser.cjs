@@ -147,10 +147,36 @@ async function checkObservations(page) {
     await page.waitForTimeout(500);
     assert.equal(await page.evaluate(() => diagnostics.export()), before, '关闭面板后移除定时器和观察器，不继续写日志');
 }
+async function checkNoCharacter(page, errors) {
+    await page.evaluate(() => {
+        ctx.characterId = null;
+    });
+    await page.getByRole('button', { name: '打开小剧场面板', exact: true }).click();
+    const panel = page.locator(':is(#teahouse-panel,.tea-panel-surface[data-active=true])');
+    await panel.getByRole('button', { name: '剧场演出', exact: true }).click(); await settle(page);
+    assert.deepEqual(errors, [], '没有加载任务和主角色时，不访问不存在任务的 settled');
+    await panel.getByRole('button', { name: '测试甲', exact: true }).waitFor();
+    await page.evaluate(() => {
+        ctx.characterId = 0;
+        ctx.eventSource.emit(ctx.eventTypes.CHAT_CHANGED);
+    });
+    await panel.getByRole('button', { name: '测试甲', exact: true }).click();
+    await panel.getByText('小剧场正文', { exact: true }).first().waitFor();
+    assert.deepEqual(errors, []);
+}
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
     try {
+        for (const viewport of [{ width: 390, height: 844 }, { width: 1332, height: 896 }]) {
+            const context = await browser.newContext({ viewport, isMobile: viewport.width < 760, hasTouch: viewport.width < 760 });
+            const page = await context.newPage(), errors = [];
+            page.on('pageerror', error => errors.push(error.message));
+            await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.waitForFunction(() => window.ready);
+            await checkNoCharacter(page, errors);
+            console.log(JSON.stringify({ viewport, mode: 'no-main-character-then-select', passed: true, errors }));
+            await context.close();
+        }
         for (const viewport of [{ width: 390, height: 844 }, { width: 1332, height: 896 }]) for (const mode of ['latest-slow', 'rules-slow', 'latest-first', 'latest-fails', 'rules-fail']) {
             const context = await browser.newContext({ viewport, isMobile: viewport.width < 760, hasTouch: viewport.width < 760 });
             const page = await context.newPage(), errors = [];
