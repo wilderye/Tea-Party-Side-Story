@@ -80,8 +80,7 @@ async function screenshot(page, name) {
             await screenshot(page, `plugin-update-collapsed-${viewport.width}-${type}.png`);
             await header.click();
             assert.equal(await row.locator('span').first().innerText(), '版本：0.5.3');
-            assert.equal(await row.locator('.teahouse-update-new').innerText(), 'New');
-            assert.equal(await row.locator('.teahouse-update-new').evaluate(node => getComputedStyle(node).color), 'rgb(229, 57, 53)');
+            assert.equal(await row.locator('.teahouse-update-new').count(), 0);
             assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
             await screenshot(page, `plugin-update-expanded-${viewport.width}-${type}.png`);
             await row.getByRole('button', { name: '更新', exact: true }).click();
@@ -107,7 +106,7 @@ async function screenshot(page, name) {
             assert.equal(await header.locator('.teahouse-update-new').isVisible(), false);
             await header.click();
             assert.equal(await row.getByRole('button').isVisible(), false);
-            assert.equal(await row.locator('.teahouse-update-new').isVisible(), false);
+            assert.equal(await row.locator('.teahouse-update-new').count(), 0);
             assert.equal(await row.locator('span').first().innerText(), '版本：0.5.3');
             await screenshot(page, `plugin-update-current-${viewport.width}-${type}.png`);
             assert.deepEqual(errors, []);

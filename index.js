@@ -45,6 +45,7 @@ const state = {
 };
 let manifest = null, ui, updateController, settingsSection, qrTask = Promise.resolve();
 let uninstalling = false;
+let appReady = false;
 const packName = pack => `teahouse-${pack.sha256}.json`;
 const personalFile = 'teahouse-manuscripts.json';
 let statusTimer;
@@ -333,27 +334,43 @@ ctx().SlashCommandParser.addCommandObject(ctx().SlashCommand.fromProps({
         return '';
     },
 }));
-if (events.APP_READY) ctx().eventSource.on(events.APP_READY, syncEntrances);
+if (events.APP_READY) ctx().eventSource.on(events.APP_READY, () => {
+    appReady = true;
+    syncEntrances();
+    refreshSettings();
+});
+document.addEventListener?.('change', event => {
+    if (event.target?.id === 'qr--isEnabled') queueMicrotask(refreshSettings);
+});
 
+function isHostQuickReplyEnabled() {
+    if (ctx().extensionSettings?.disabledExtensions?.includes('quick-reply')) return false;
+    if (globalThis.quickReplyApi && typeof globalThis.quickReplyApi.settings?.isEnabled === 'boolean') return globalThis.quickReplyApi.settings.isEnabled;
+    const qrV2 = ctx().extensionSettings?.quickReplyV2;
+    if (qrV2 && typeof qrV2.isEnabled === 'boolean') return qrV2.isEnabled;
+    const qrLegacy = ctx().extensionSettings?.quickReply;
+    if (qrLegacy && typeof qrLegacy.quickReplyEnabled === 'boolean') return qrLegacy.quickReplyEnabled;
+    const toggle = document.querySelector('#qr--isEnabled');
+    if (toggle && 'checked' in toggle) return Boolean(toggle.checked);
+    return !appReady;
+}
 
 function refreshSettings() {
     if (!settingsSection) return;
     const pluginPhase = pluginUpdater.getState().phase;
     const hasPluginUpdate = ['available', 'updating', 'update-failed', 'updated'].includes(pluginPhase);
-    settingsSection.pluginNew.hidden = settingsSection.headerNew.hidden = !hasPluginUpdate;
+    settingsSection.headerNew.hidden = !hasPluginUpdate;
     settingsSection.pluginUpdate.hidden = !hasPluginUpdate;
     settingsSection.pluginUpdate.disabled = ['updating', 'updated'].includes(pluginPhase);
     settingsSection.pluginUpdate.textContent = pluginPhase === 'updated' ? '成功' : '更新';
     for (const [name, input] of Object.entries(settingsSection.controls)) {
         input.checked = settings[name]; input.disabled = name !== 'enabled' && !settings.enabled;
     }
-    settingsSection.edgeSides.hidden = !settings.edgeEnabled;
-    if (settingsSection.edgeOpacityRow) {
-        settingsSection.edgeOpacityRow.hidden = !settings.edgeEnabled;
-        settingsSection.edgeOpacityInput.value = String(Math.round((settings.edgeOpacity ?? defaultEdgeOpacity) * 100));
-        settingsSection.edgeOpacityValue.textContent = `${settingsSection.edgeOpacityInput.value}%`;
-        settingsSection.edgeOpacityInput.disabled = !settings.enabled || !settings.edgeEnabled;
-    }
+    settingsSection.qrWarning.hidden = !(settings.enabled && settings.qrEnabled && !isHostQuickReplyEnabled());
+    settingsSection.edgeSub.hidden = !settings.edgeEnabled;
+    settingsSection.edgeOpacityInput.value = String(Math.round((settings.edgeOpacity ?? defaultEdgeOpacity) * 100));
+    settingsSection.edgeOpacityValue.textContent = `${settingsSection.edgeOpacityInput.value}%`;
+    settingsSection.edgeOpacityInput.disabled = !settings.enabled || !settings.edgeEnabled;
     for (const input of settingsSection.edgeSideInputs) {
         input.checked = settings.edgeSide === input.value;
         input.disabled = !settings.enabled || !settings.edgeEnabled;
@@ -371,26 +388,46 @@ if (settingsHost) {
     const title = element('b', '茶话会小剧场');
     const headerNew = element('span', 'New', 'teahouse-update-new'); headerNew.hidden = true; title.append(headerNew);
     header.append(title, element('div', undefined, 'inline-drawer-icon fa-solid fa-circle-chevron-down down'));
+    header.addEventListener('click', () => refreshSettings());
     const content = element('div', undefined, 'inline-drawer-content');
     const controls = element('div', undefined, 'teahouse-settings-controls');
     content.append(controls); drawer.append(header, content); section.append(drawer);
     settingsSection = { controls: {}, headerNew };
+    const head = element('div', undefined, 'teahouse-settings-head');
     const pluginRow = element('div', undefined, 'teahouse-plugin-update');
+    const pluginActions = element('div', undefined, 'teahouse-plugin-update-actions');
     settingsSection.pluginVersion = element('span');
-    settingsSection.pluginNew = element('span', 'New', 'teahouse-update-new'); settingsSection.pluginNew.hidden = true;
     settingsSection.pluginUpdate = textButton('更新', updatePlugin); settingsSection.pluginUpdate.classList.add('menu_button');
     settingsSection.pluginUpdate.hidden = true;
-    pluginRow.append(settingsSection.pluginVersion, settingsSection.pluginNew, settingsSection.pluginUpdate); controls.append(pluginRow);
+    pluginActions.append(settingsSection.pluginUpdate);
+    pluginRow.append(settingsSection.pluginVersion, pluginActions); head.append(pluginRow);
     void request(new URL('manifest.json', import.meta.url), { cache: 'no-store' }).then(response => response.json()).then(value => {
         settingsSection.pluginVersion.textContent = `版本：${value.version}`;
     }).catch(error => diagnostics.error('读取插件版本', error));
-    const edgeRow = element('div', undefined, 'teahouse-edge-row');
+    const enableRow = element('div', undefined, 'teahouse-enable-row');
+    const entrances = element('div', undefined, 'teahouse-settings-section teahouse-entrances-section');
+    const qrRow = element('div', undefined, 'teahouse-qr-row');
+    const edgeSection = element('div', undefined, 'teahouse-edge-section');
     for (const [name, label] of [['enabled','启用插件'], ['qrEnabled','快捷回复入口'], ['edgeEnabled','侧边入口']]) {
         const row = element('label', undefined, 'checkbox_label'); const input = element('input'); input.type = 'checkbox';
         input.addEventListener('change', () => name === 'enabled' ? setEnabled(input.checked) : setEntrance(name, input.checked));
         row.append(input, element('span', label));
-        (name === 'edgeEnabled' ? edgeRow : controls).append(row); settingsSection.controls[name] = input;
+        (name === 'enabled' ? enableRow : name === 'qrEnabled' ? qrRow : edgeSection).append(row); settingsSection.controls[name] = input;
     }
+    head.append(enableRow);
+    const actions = element('div', undefined, 'teahouse-actions');
+    settingsSection.open = textButton('打开剧场', () => ui.open()); settingsSection.open.id = 'teahouse-open';
+    settingsSection.open.classList.add('menu_button', 'teahouse-primary-action');
+    settingsSection.update = textButton('更新茶会选集', updateLibrary);
+    settingsSection.update.classList.add('menu_button', 'teahouse-secondary-action');
+    actions.append(settingsSection.open, settingsSection.update); head.append(actions);
+    settingsSection.status = element('small', undefined, 'teahouse-settings-status');
+    settingsSection.status.setAttribute('role', 'status'); settingsSection.status.hidden = true; head.append(settingsSection.status);
+    controls.append(head);
+    settingsSection.qrWarning = element('small', '未开启快速回复的“启用快速回复”，入口按钮暂不会显示', 'teahouse-qr-warning');
+    settingsSection.qrWarning.setAttribute('role', 'status'); settingsSection.qrWarning.hidden = true; qrRow.append(settingsSection.qrWarning);
+    settingsSection.edgeSub = element('div', undefined, 'teahouse-edge-sub');
+    const edgeRow = element('div', undefined, 'teahouse-edge-row');
     settingsSection.edgeSides = element('div', undefined, 'teahouse-edge-sides');
     settingsSection.edgeSides.setAttribute('role', 'group');
     settingsSection.edgeSides.setAttribute('aria-label', '侧边入口位置');
@@ -402,7 +439,7 @@ if (settingsHost) {
         row.append(input, element('span', label)); settingsSection.edgeSides.append(row);
         settingsSection.edgeSideInputs.push(input);
     }
-    edgeRow.append(settingsSection.edgeSides); controls.append(edgeRow);
+    edgeRow.append(element('span', '入口位置'), settingsSection.edgeSides); settingsSection.edgeSub.append(edgeRow);
     const opacityRow = element('div', undefined, 'teahouse-edge-opacity-row');
     const opacityInput = element('input');
     opacityInput.type = 'range'; opacityInput.min = '10'; opacityInput.max = '100'; opacityInput.step = '5';
@@ -418,20 +455,16 @@ if (settingsHost) {
     const opacityLabel = element('span', '不透明度'); opacityLabel.id = 'teahouse-edge-opacity-label';
     opacityInput.setAttribute('aria-labelledby', opacityLabel.id);
     opacityRow.append(opacityLabel, opacityInput, opacityValue);
-    controls.append(opacityRow);
-    settingsSection.edgeOpacityRow = opacityRow;
+    settingsSection.edgeSub.append(opacityRow);
     settingsSection.edgeOpacityInput = opacityInput;
     settingsSection.edgeOpacityValue = opacityValue;
-    settingsSection.open = textButton('打开剧场', () => ui.open()); settingsSection.open.id = 'teahouse-open';
-    settingsSection.open.classList.add('menu_button'); controls.append(settingsSection.open);
-    settingsSection.update = textButton('更新茶会选集', updateLibrary);
-    settingsSection.update.classList.add('menu_button'); controls.append(settingsSection.update);
-    settingsSection.status = element('small'); settingsSection.status.setAttribute('role', 'status'); settingsSection.status.hidden = true; controls.append(settingsSection.status);
-    const label = element('label', '剧场库地址'); const address = element('input');
-    address.type = 'password'; address.autocomplete = 'off'; address.className = 'text_pole'; address.placeholder = 'HTTPS 剧场库地址'; address.value = settings.libraryUrl;
+    edgeSection.append(settingsSection.edgeSub); entrances.append(qrRow, edgeSection); controls.append(entrances);
+    const librarySection = element('div', undefined, 'teahouse-settings-section teahouse-library-section');
+    const label = element('label', undefined, 'teahouse-library-field'); const address = element('input');
+    address.type = 'password'; address.autocomplete = 'off'; address.className = 'text_pole'; address.placeholder = '填写地址后请更新茶会选集'; address.value = settings.libraryUrl;
     address.addEventListener('input', () => setLibraryUrl(address.value));
     address.addEventListener('change', () => { address.value = settings.libraryUrl; });
-    label.append(address); controls.append(label); settingsHost.append(section); refreshSettings();
+    label.append(element('span', '剧场库地址'), address); librarySection.append(label); controls.append(librarySection); settingsHost.append(section); refreshSettings();
     if (!settings.libraryUrl) {
         try {
             const config = await (await request(new URL('config.json', import.meta.url))).json();

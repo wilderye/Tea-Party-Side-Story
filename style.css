@@ -364,9 +364,29 @@ dialog.popup.teahouse-dialog:has(#teahouse-panel-host) .popup-content { width:10
     #teahouse-edge:hover { opacity:1; }
 }
 #teahouse-edge[data-side="right"] { left:auto; right:2px; }
-.teahouse-edge-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.teahouse-edge-row>.checkbox_label { flex:none; }
-.teahouse-edge-sides { display:flex; flex:none; gap:2px; padding:2px; border:1px solid var(--SmartThemeBorderColor); border-radius:6px; background:color-mix(in srgb,var(--SmartThemeBodyColor) 5%,transparent); }
+.teahouse-settings-controls { display:flex; flex-direction:column; gap:14px; padding:10px 2px 6px; }
+.teahouse-settings-head { display:flex; flex-direction:column; gap:10px; }
+.teahouse-plugin-update { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:13px; }
+.teahouse-plugin-update>span:first-child { color:color-mix(in srgb,var(--SmartThemeBodyColor) 78%,transparent); font-variant-numeric:tabular-nums; }
+.teahouse-plugin-update-actions { display:flex; align-items:center; gap:8px; }
+.teahouse-plugin-update-actions .menu_button { width:auto; margin:0; padding:3px 10px; font-size:12px; line-height:1.4; filter:none; white-space:nowrap; }
+.teahouse-settings-controls .checkbox_label { display:flex; align-items:center; gap:8px; margin:0; min-height:28px; font-size:14px; color:var(--SmartThemeBodyColor); cursor:pointer; }
+.teahouse-settings-controls .checkbox_label input[type=checkbox] { flex:none; margin:0; cursor:pointer; }
+.teahouse-settings-controls .checkbox_label:has(input:disabled) { opacity:.5; cursor:default; }
+.teahouse-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.teahouse-actions .menu_button { width:100%; min-height:36px; margin:0; padding:6px 10px; border-radius:6px; font-size:13px; line-height:1.3; white-space:nowrap; }
+.teahouse-settings-status { display:block; font-size:12px; line-height:1.5; color:color-mix(in srgb,var(--SmartThemeBodyColor) 78%,transparent); overflow-wrap:anywhere; }
+.teahouse-settings-status[hidden] { display:none; }
+.teahouse-settings-section { display:flex; flex-direction:column; gap:10px; padding-top:14px; border-top:1px solid color-mix(in srgb,var(--SmartThemeBodyColor,currentColor) 20%,transparent); }
+.teahouse-qr-row { display:flex; flex-direction:column; gap:4px; }
+.teahouse-qr-warning { padding-left:22px; color:#e53935; font-size:12px; line-height:1.45; }
+.teahouse-qr-warning[hidden] { display:none; }
+.teahouse-edge-section { display:flex; flex-direction:column; gap:8px; }
+.teahouse-edge-sub { display:flex; flex-direction:column; gap:10px; margin-left:7px; padding:2px 0 2px 14px; border-left:2px solid color-mix(in srgb,var(--SmartThemeBodyColor,currentColor) 20%,transparent); }
+.teahouse-edge-sub[hidden] { display:none; }
+.teahouse-edge-row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:13px; color:var(--SmartThemeBodyColor); }
+.teahouse-edge-row>span { flex:none; }
+.teahouse-edge-sides { display:flex; flex:none; gap:2px; padding:2px; border:1px solid var(--SmartThemeBorderColor); border-radius:6px; background:color-mix(in srgb,var(--SmartThemeBodyColor) 5%,var(--SmartThemeBlurTintColor,transparent)); }
 .teahouse-edge-sides[hidden] { display:none; }
 .teahouse-edge-side { position:relative; display:block; margin:0; cursor:pointer; }
 .teahouse-edge-side input[type=radio] { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:inherit; }
@@ -379,13 +399,18 @@ dialog.popup.teahouse-dialog:has(#teahouse-panel-host) .popup-content { width:10
 }
 .teahouse-edge-opacity-row { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--SmartThemeBodyColor); }
 .teahouse-edge-opacity-row[hidden] { display:none; }
-.teahouse-edge-opacity-row input[type=range] { flex:1; margin:0; cursor:pointer; }
+.teahouse-edge-opacity-row input[type=range] { flex:1; min-width:0; width:auto; height:4px; margin:0; padding:0; border:0; appearance:none; filter:none; background:color-mix(in srgb,var(--SmartThemeBodyColor) 22%,transparent); border-radius:999px; box-shadow:none; cursor:pointer; }
+.teahouse-edge-opacity-row input[type=range]::-webkit-slider-runnable-track { height:4px; border:0; border-radius:999px; background:transparent; box-shadow:none; }
+.teahouse-edge-opacity-row input[type=range]::-webkit-slider-thumb { box-sizing:border-box; width:14px; height:14px; margin-top:-5px; border:2px solid var(--SmartThemeBodyColor); border-radius:50%; appearance:none; background:var(--SmartThemeCheckboxTickColor,var(--SmartThemeBodyColor)); box-shadow:none; }
+.teahouse-edge-opacity-row input[type=range]::-moz-range-track { height:4px; border:0; border-radius:999px; background:transparent; box-shadow:none; }
+.teahouse-edge-opacity-row input[type=range]::-moz-range-thumb { box-sizing:border-box; width:14px; height:14px; border:2px solid var(--SmartThemeBodyColor); border-radius:50%; background:var(--SmartThemeCheckboxTickColor,var(--SmartThemeBodyColor)); box-shadow:none; }
+.teahouse-edge-opacity-row input[type=range]:focus-visible { outline:2px solid var(--SmartThemeQuoteColor,var(--SmartThemeBodyColor)); outline-offset:4px; }
+.teahouse-edge-opacity-row>span { flex:none; }
 .teahouse-edge-opacity-row span:last-child { min-width:38px; text-align:right; font-variant-numeric:tabular-nums; }
 .teahouse-edge-opacity-row:has(input:disabled) { opacity:.5; cursor:default; }
-.teahouse-settings-controls { display:flex; flex-direction:column; gap:8px; padding:8px 0; }
-.teahouse-settings-controls .checkbox_label { margin:0; }
-.teahouse-settings-controls .menu_button { width:fit-content; white-space:nowrap; }
-.teahouse-plugin-update { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }
+.teahouse-library-field { display:flex; flex-direction:column; gap:6px; margin:0; font-size:13px; }
+.teahouse-library-field>span { font-weight:500; color:var(--SmartThemeBodyColor); }
+.teahouse-library-field .text_pole { width:100%; margin:0; padding:7px 10px; box-sizing:border-box; font-size:13px; }
 .teahouse-update-new { color:#e53935; font-size:12px; font-weight:700; }
 .teahouse-settings .inline-drawer-header .teahouse-update-new { margin-inline-start:8px; }
 .teahouse-plugin-update [hidden],.teahouse-settings .teahouse-update-new[hidden] { display:none; }
