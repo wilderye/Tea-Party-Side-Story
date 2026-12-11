@@ -39,7 +39,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         getCharacters: () => characters, getSelected: () => selected, onSelect: character => void chooseCharacter(character),
         onBack: () => setBrowsing(false), backLabel: '返回演出记录',
         isVisible: () => visible && (!mobile.matches || !!browsing) || !mobile.matches && suspended && root?.dataset.active === 'true',
-        emptyText: () => loaded ? '酒馆里还没有角色' : '正在读取角色…',
+        emptyText: () => charactersLoaded ? '酒馆里还没有角色' : '正在读取角色…',
         renderMeta(character) {
             const time = element('time', undefined, 'play-person-time');
             if (character.lastPlayedAt) {
@@ -81,7 +81,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
 
     const records = new Map(), views = new Map(), rowsByCharacter = new Map(), historyWindows = new Map();
     const positions = new Map(), selections = new Map(), drafts = new Map();
-    let characters = [], selected = null, current = null, currentError = '', root, visible = false, loaded = false, historyLoad = null;
+    let characters = [], charactersLoaded = false, selected = null, current = null, currentError = '', root, visible = false, loaded = false, historyLoad = null;
     let refreshId = 0, saveTimer, layoutFrame, streamFrame = 0, activationFrame, activationTimer, startingRequest, latestRequest, pendingReveal, storageFailed = false;
     const resultMenu = createPlayResultMenu();
     let browsing = null, lastMobile = mobile.matches;
@@ -1163,6 +1163,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         if (!isCurrent()) return false;
         const previous = selected, previousKey = characterKey(previous);
         characters = mergePlayCharacters(savedCharacters, ctx().characters);
+        charactersLoaded = true;
         const currentRow = current && (characters.find(item => item.avatar === current.avatar) ?? { ...current, lastPlayedAt: null });
         if (currentRow) characters = [currentRow, ...characters.filter(item => item !== currentRow)];
         selected = !selected ? currentRow ?? (mobile.matches ? null : characters[0]) ?? null
@@ -1184,6 +1185,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
             const saved = await playground.listCharacters();
             if (visible && browsing) {
                 characters = mergePlayCharacters(saved, ctx().characters);
+                charactersLoaded = true;
                 selected = characters.find(character => character.id === selected?.id) ?? selected;
                 renderPeople();
             }

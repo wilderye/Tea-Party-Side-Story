@@ -164,10 +164,53 @@ async function checkNoCharacter(page, errors) {
     await panel.getByText('小剧场正文', { exact: true }).first().waitFor();
     assert.deepEqual(errors, []);
 }
+async function checkEmptyCharacters(page, errors) {
+    await page.evaluate(() => {
+        window.emptyOriginalCards = ctx.characters;
+        ctx.characterId = null; ctx.characters = [];
+        window.emptyCharacterReads = 0;
+        window.emptyCharacterGate = new Promise(resolve => window.releaseEmptyCharacters = resolve);
+        runtime.listCharacters = async () => {
+            emptyCharacterReads++; await emptyCharacterGate; return [];
+        };
+        runtime.listRounds = async () => [];
+    });
+    await page.getByRole('button', { name: '打开小剧场面板', exact: true }).click();
+    const panel = page.locator(':is(#teahouse-panel,.tea-panel-surface[data-active=true])');
+    const people = panel.locator('.play-people');
+    const button = name => panel.getByRole('button', { name, exact: true }).filter({ visible: true });
+    await button('剧场演出').click();
+    await page.waitForFunction(() => emptyCharacterReads > 0);
+    await people.getByText('正在读取角色…', { exact: true }).waitFor();
+    await page.evaluate(() => releaseEmptyCharacters());
+    await people.getByText('酒馆里还没有角色', { exact: true }).waitFor({ timeout: 3000 });
+    assert.equal(await people.getByText('正在读取角色…', { exact: true }).count(), 0);
+    const search = panel.getByRole('searchbox', { name: '搜索角色', exact: true });
+    await search.fill('不存在的角色');
+    await people.getByText('没有找到这个角色', { exact: true }).waitFor();
+    await search.fill('');
+    await people.getByText('酒馆里还没有角色', { exact: true }).waitFor();
+    await button('茶会选集').click();
+    await button('剧场演出').click();
+    await people.getByText('酒馆里还没有角色', { exact: true }).waitFor();
+    await page.evaluate(() => { ctx.characters = emptyOriginalCards; ui.refresh(); });
+    await people.getByRole('button', { name: '测试甲', exact: true }).click();
+    await panel.getByText('没有演出记录', { exact: true }).waitFor();
+    assert.deepEqual(errors, []);
+}
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
     try {
+        for (const viewport of [{ width: 390, height: 844 }, { width: 1332, height: 896 }]) {
+            const context = await browser.newContext({ viewport, isMobile: viewport.width < 760, hasTouch: viewport.width < 760 });
+            const page = await context.newPage(), errors = [];
+            page.on('pageerror', error => errors.push(error.message));
+            await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.waitForFunction(() => window.ready);
+            await checkEmptyCharacters(page, errors);
+            console.log(JSON.stringify({ viewport, mode: 'empty-character-loading-search-and-add', passed: true, errors }));
+            await context.close();
+        }
         for (const viewport of [{ width: 390, height: 844 }, { width: 1332, height: 896 }]) {
             const context = await browser.newContext({ viewport, isMobile: viewport.width < 760, hasTouch: viewport.width < 760 });
             const page = await context.newPage(), errors = [];
