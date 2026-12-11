@@ -175,7 +175,9 @@ export function renderPlayPromptSetting(area, settings, saveSettings) {
         delete settings.playPrompt;
         saveSettings();
     }
+    const nativeContentSizing = CSS.supports('field-sizing', 'content');
     function resizeContent() {
+        if (nativeContentSizing) return;
         const scrollTop = content.scrollTop;
         content.style.height = 'auto'; content.style.height = `${content.scrollHeight}px`;
         content.scrollTop = scrollTop;
@@ -187,7 +189,7 @@ export function renderPlayPromptSetting(area, settings, saveSettings) {
             const option = element('option', preset.name); option.value = preset.id; select.append(option);
         }
         select.value = config.selectedId; position.value = config.position;
-        content.value = selected().content; resizeContent(); requestAnimationFrame(resizeContent);
+        content.value = selected().content; resizeContent(); if (!nativeContentSizing) requestAnimationFrame(resizeContent);
         remove.hidden = ['default', 'recommended'].includes(config.selectedId);
         description.textContent = config.position === 'start'
             ? '将上面的内容放在发给 AI 的全部提示词最前面。'
@@ -332,14 +334,17 @@ export function renderPlayProcessingSettings(area, settings, saveSettings, displ
     const paused = element('p', '正则已停用，勾选项将在重新开启后生效。', 'tea-setting-description play-regex-paused');
     paused.setAttribute('role', 'status'); section.append(paused);
 
+    const regexWrap = element('div', undefined, 'play-regex-wrap');
     const details = element('details', undefined, 'play-regex-list');
     const toolbar = element('summary', undefined, 'play-regex-toolbar');
     const status = element('p', '', 'tea-setting-description'); status.setAttribute('role', 'status');
     const list = element('div', undefined, 'play-regex-groups'); let loading = false, loaded = !!viewState?.loaded;
-    const refresh = iconButton('refresh', '刷新列表', event => { event.preventDefault(); void load(); });
-    toolbar.append(element('span', '选择酒馆正则', 'play-regex-title'), refresh);
+    const refresh = iconButton('refresh', '刷新列表', () => { void load(); });
+    refresh.classList.add('play-regex-refresh');
+    toolbar.append(element('span', '选择酒馆正则', 'play-regex-title'));
     details.append(toolbar, status, list);
-    section.append(details); area.append(section);
+    regexWrap.append(details, refresh);
+    section.append(regexWrap); area.append(section);
 
     function updateEnabled() {
         paused.hidden = toggle.checked;

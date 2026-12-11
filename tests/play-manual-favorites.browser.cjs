@@ -5,6 +5,12 @@ const { harness: base } = require('./play-processing.browser.cjs');
 const http = require('node:http'), fs = require('node:fs/promises'), path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
+async function waitForAsync(page, fn, arg) {
+    for (let deadline = Date.now() + 30_000; !(await page.evaluate(fn, arg)); ) {
+        if (Date.now() > deadline) throw new Error('Timed out waiting for async condition');
+        await page.waitForTimeout(20);
+    }
+}
 const harness = base.replace('<title>小剧场设置与原文编辑验证</title>', '<title>手动收藏与 Enter 发送验证</title>')
     .replace('const settings=JSON.parse', "ctx.shouldSendOnEnter=()=>window.enterMode===1||(window.enterMode===0&&!window.mobileDevice);window.enterMode=-1;const settings=JSON.parse");
 const server = http.createServer(async (request, response) => {
@@ -149,7 +155,7 @@ async function screenshot(page, name) {
             await panel.locator('.tea-story').filter({ hasText: '改后的第一行' }).click();
             await reader.getByText('改后的第一行', { exact: false }).waitFor();
             await reader.getByRole('button', { name: '取消收藏', exact: true }).click();
-            await page.waitForFunction(async () => (await runtime.listFavorites()).length === 0);
+            await waitForAsync(page, async () => (await runtime.listFavorites()).length === 0);
             await button('添加演出记录收藏').click();
             await title.fill('暂未保存');
             await page.evaluate(() => ctx.callGenericPopup = async () => 0);
@@ -166,7 +172,7 @@ async function screenshot(page, name) {
             await panel.locator('.play-people').getByRole('button', { name: '测试甲', exact: true }).click();
             const sourceRecord = panel.locator(`[data-record="${await page.evaluate(() => seed.a)}"]`);
             await sourceRecord.getByRole('button', { name: '收藏演出记录', exact: true }).click();
-            await page.waitForFunction(async () => (await runtime.listFavorites()).length === 1);
+            await waitForAsync(page, async () => (await runtime.listFavorites()).length === 1);
             const generatedFavorite = await page.evaluate(async () => (await runtime.listFavorites())[0]);
             await button('我的收藏').click(); await button('演出记录').click();
             await button('添加演出记录收藏').click();

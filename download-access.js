@@ -1,4 +1,5 @@
 import { sha256 } from './sha256.js';
+import { yieldToMain } from './yield-to-main.js';
 
 // Yield between short batches so HTTP/LAN installations need neither Web Crypto
 // nor a busy main thread. This is an obstacle to direct downloads, not identity.
@@ -13,7 +14,7 @@ export async function solveChallenge(nonce, bits) {
             counter++;
         } while (performance.now() - slice < 6);
         if (performance.now() - started > 30_000) throw new Error('下载验证超时，请稍后重新更新');
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await yieldToMain();
     }
 }
 

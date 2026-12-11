@@ -6,6 +6,12 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
+async function waitForAsync(page, fn, arg) {
+    for (let deadline = Date.now() + 30_000; !(await page.evaluate(fn, arg)); ) {
+        if (Date.now() > deadline) throw new Error('Timed out waiting for async condition');
+        await page.waitForTimeout(20);
+    }
+}
 const server = http.createServer(async (request, response) => {
     try {
         const name = decodeURIComponent(new URL(request.url, 'http://localhost').pathname.slice(1));
@@ -68,7 +74,7 @@ async function verifyFavoriteReads(page, viewport) {
     for (const selected of [true, false]) {
         await holdFavoriteRead(page);
         await star.click();
-        await page.waitForFunction(async selected => (await testHistory.listFavorites()).length === Number(selected), selected);
+        await waitForAsync(page, async selected => (await testHistory.listFavorites()).length === Number(selected), selected);
         await page.waitForFunction(({ id, selected }) => document.querySelector(`[data-record="${id}"] .play-assistant-meta .tea-star`)
             ?.getAttribute('aria-pressed') === String(selected), { id, selected });
         await releaseFavoriteRead(page);
@@ -99,7 +105,7 @@ async function verifyFavoriteReads(page, viewport) {
 
     await holdFavoriteRead(page, true);
     await reader.getByRole('button', { name: '取消收藏', exact: true }).click();
-    await page.waitForFunction(async () => (await testHistory.listFavorites()).length === 0);
+    await waitForAsync(page, async () => (await testHistory.listFavorites()).length === 0);
     await releaseFavoriteRead(page);
     assert.equal(await row.count(), 0, '旧读取不能让已取消的收藏重新出现在目录');
     assert.equal(await panel.locator('.play-favorite-reading[data-active=true]:visible').count(), 0);

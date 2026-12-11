@@ -54,7 +54,10 @@ async function verify(page, url, viewport) {
         await form.getByRole('textbox', { name: '提示词原文', exact: true }).fill(text);
         await form.getByRole('button', { name: '保存', exact: true }).click();
         await user(id).getByRole('button', { name: '修改提示词', exact: true }).waitFor();
-        await page.waitForFunction(async ({ id, text }) => (await runtime.getRound(id)).prompt === text, { id, text });
+        for (let deadline = Date.now() + 30_000; !(await page.evaluate(async ({ id, text }) => (await runtime.getRound(id)).prompt === text, { id, text })); ) {
+            if (Date.now() > deadline) throw new Error('Timed out waiting for round prompt update');
+            await page.waitForTimeout(20);
+        }
     }
     async function send(text) {
         if (text !== undefined) await panel.getByRole('textbox', { name: '小剧场提示词', exact: true }).fill(text);

@@ -119,7 +119,8 @@ export function createPlayCharacterPicker(ctx, { getCharacters, getSelected, onS
         if (!composing && !event.isComposing) { clearTimeout(searchTimer); searchTimer = setTimeout(applySearch, 120); }
     });
     search.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); applySearch(); search.blur(); }
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); applySearch(); search.blur(); }
     });
     people.addEventListener('scroll', () => { scroll = people.scrollTop; loadMore(); }, { passive: true });
     return { node, people, back, render, layout() { render(); loadMore(); },

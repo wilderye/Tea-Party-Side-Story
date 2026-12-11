@@ -515,10 +515,11 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
     });
     input.addEventListener('compositionend', () => { inputComposing = false; scheduleInputSizing(); });
     input.addEventListener('keydown', event => {
+        if (event.isComposing || event.keyCode === 229) return;
         const shortcut = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey;
         const plainEnter = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
             && ctx().shouldSendOnEnter?.();
-        if (event.key === 'Enter' && !event.isComposing && (shortcut || plainEnter)) {
+        if (event.key === 'Enter' && (shortcut || plainEnter)) {
             event.preventDefault(); event.stopPropagation(); if (playground.availability().available) void sendDraft();
         }
     });
@@ -1065,7 +1066,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         if (content.hidden) content.hidden = false;
         if (feed.getAttribute('aria-busy') !== 'false') feed.setAttribute('aria-busy', 'false');
         let shown = visibleIds.size - visibleRows.length, next = null;
-        for (const row of [...visibleRows].reverse()) {
+        for (const row of visibleRows.toReversed()) {
             const cached = records.get(row.id); if (!cached?.round) continue;
             let view = views.get(row.id);
             if (!view) {

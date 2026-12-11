@@ -1076,7 +1076,7 @@ export function createTheatrePanel(ctx, state, actions) {
             };
             const cancel = textButton('取消', cancelSearch); cancel.className = 'tea-search-cancel'; cancel.setAttribute('aria-label', '取消搜索'); searchLine.append(cancel);
             input.addEventListener('keydown', event => {
-                if (event.isComposing || searchComposing) return;
+                if (event.isComposing || event.keyCode === 229 || searchComposing) return;
                 if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelSearch(); }
                 else if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); input.blur(); }
             });

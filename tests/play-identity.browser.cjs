@@ -104,7 +104,7 @@ async function verify(page, url, viewport) {
     await page.waitForFunction(() => typeof window.resumePersonaResolution === 'function'); await settle(page);
     assert.equal(await branch.locator('.play-user-message').count(), 1);
     assert.equal(await input.inputValue(), '取消前保留的输入');
-    await button(branch, '停止这份回复').click();
+    await button(branch, '停止所有生成').click();
     await page.waitForFunction(() => runtime.getStates().length === 0);
     await page.evaluate(() => { window.holdPersonaResolution = false; window.resumePersonaResolution(); window.resumePersonaResolution = null; });
     await settle(page);
@@ -162,7 +162,10 @@ async function verify(page, url, viewport) {
     await branch.locator('.play-user-message').nth(2).scrollIntoViewIfNeeded(); await settle(page);
     await screenshot(page, `identity-fallback-${viewport.width}.png`);
     await button(branch, '聊天操作').click(); await button(branch, '收藏该聊天').click();
-    await page.waitForFunction(async () => (await runtime.listFavorites()).some(row => row.source.type === 'chat'));
+    for (let deadline = Date.now() + 30_000; !(await page.evaluate(async () => (await runtime.listFavorites()).some(row => row.source.type === 'chat'))); ) {
+        if (Date.now() > deadline) throw new Error('Timed out waiting for chat favorite');
+        await page.waitForTimeout(20);
+    }
     await button(panel, '我的收藏').click(); await button(panel, '演出记录').click();
     if (viewport.width <= 760) await panel.locator('.tea-story').filter({ visible: true }).first().click();
     const favorite = panel.locator('.play-favorite-content');

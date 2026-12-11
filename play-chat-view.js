@@ -9,6 +9,7 @@ import { playChatTitle } from './play-history.js';
 import { favoriteFirstLine, favoriteSourceKey } from './play-favorites-view.js';
 import { setupPlayReplyHeaderActions, createPlayFloorIcon, createPlayReplyActions, renderPlayReply, showPlayReplyStop, syncPlayReplyFooter, updatePlayReplyCount, createPlayInputSizer, createPlayResultMenu, createPlayMessageTop, playMessageNeedsTop, scrollPlayMessageToTop, revealPlayEditor, placePlayEditorActions } from './play-message-ui.js';
 import { readPlayElementPosition, restorePlayElementPosition } from './play-reading-position.js';
+import { yieldToMain } from './yield-to-main.js';
 
 const activePhases = new Set(['preparing', 'generating', 'retry-wait']);
 const pad = value => String(value).padStart(2, '0');
@@ -270,7 +271,7 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
                 if (result.error) throw result.error;
                 const record = result.record; cacheEntry(directoryRecords, recordKey, record);
                 if (id !== queryId) return;
-                const name = record.name, ai = [...record.messages].reverse().find(message => message.role === 'assistant');
+                const name = record.name, ai = record.messages.findLast(message => message.role === 'assistant');
                 const character = selected;
                 const displayText = (message, result) => playground.display?.process(result?.text ?? message.text, character, result?.context, message.role, message.depth) ?? result?.text ?? message.text;
                 const preview = ai ? favoriteFirstLine(displayText(ai)) : '暂无消息';
@@ -286,7 +287,7 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
                             cacheEntry(displayCache, key, cached);
                         }
                         if (cached.text.includes(term)) { matchMessageId = message.messageId ?? (message.role === 'user' ? 'initial-user' : 'initial-assistant'); break; }
-                        if (++checked % 8 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+                        if (++checked % 8 === 0) await yieldToMain();
                     }
                     if (!name.toLocaleLowerCase().includes(term) && !matchMessageId) continue;
                 }
@@ -294,7 +295,7 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
             } catch (error) { matching.push({ ...row, name: row.name || '聊天读取失败', preview: error.message }); }
             if (id !== queryId || !visible || route !== 'history') return;
             if (!term || index % 4 === 3) publishDirectory(term ? matching : [...matching, ...placeholders.slice(index + 1)], term, count);
-            if (index % 4 === 3) await new Promise(resolve => setTimeout(resolve, 0));
+            if (index % 4 === 3) await yieldToMain();
         }
         if (id !== queryId) return;
         publishDirectory(matching, term, count);
@@ -331,7 +332,7 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
         if (!event.isComposing) queryTimer = setTimeout(() => void renderDirectory(), 150);
     });
     search.addEventListener('compositionend', () => { clearTimeout(queryTimer); void renderDirectory(); });
-    search.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); void renderDirectory(); } });
+    search.addEventListener('keydown', event => { if (event.isComposing || event.keyCode === 229) return; if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); void renderDirectory(); } });
     function position(followBottom = !editingSession()) {
         const bottom = followBottom && feed.scrollHeight - feed.clientHeight - feed.scrollTop < 32;
         if (bottom) return { bottom: true };
@@ -652,7 +653,8 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
     input.addEventListener('compositionstart', () => { inputComposing = true; cancelAnimationFrame(inputFrame); inputFrame = 0; });
     input.addEventListener('compositionend', () => { inputComposing = false; scheduleInputSizing(); });
     input.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && ((event.ctrlKey || event.metaKey) || ctx().shouldSendOnEnter?.())) {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Enter' && !event.shiftKey && ((event.ctrlKey || event.metaKey) || ctx().shouldSendOnEnter?.())) {
             event.preventDefault(); event.stopPropagation(); void sendDraft();
         }
     });

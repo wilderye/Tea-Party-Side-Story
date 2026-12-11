@@ -1,5 +1,6 @@
 import { favoriteCacheKey } from './play-history.js';
 import { playMessageDepths, playChatMessageIdentity } from './play-message-context.js';
+import { yieldToMain } from './yield-to-main.js';
 
 /** Resolve only missing processed bodies, outside the storage write lock. */
 export function createPlayChatFavorites(history, display) {
@@ -20,7 +21,7 @@ export function createPlayChatFavorites(history, display) {
                 const text = result.text ?? await history.getMessageBody(result.id, result.bodyRevision);
                 entries.push({ ...identity, text: display?.process(text, character, result.context, message.role, depths.get(message)) ?? text,
                     ...(isDegraded ? { degraded: true } : {}) });
-                if (++processed % 12 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+                if (++processed % 12 === 0) await yieldToMain();
             }
             // Long transcripts yield between small batches; no work is done
             // here on streamed text or frequent version switches during play.

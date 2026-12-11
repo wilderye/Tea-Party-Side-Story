@@ -20,8 +20,8 @@ const HELPER_VAR_HINT = /\{\{(?:get|format)_(?:message|chat|character|preset|glo
 function summarizeChat(messages, metadata, chatId, getStringHash) {
     const list = Array.isArray(messages) ? messages : [];
     const last = list.at(-1);
-    const lastUser = [...list].reverse().find(message => message.is_user);
-    const lastChar = [...list].reverse().find(message => !message.is_user && !message.is_system);
+    const lastUser = list.findLast(message => message.is_user);
+    const lastChar = list.findLast(message => !message.is_user && !message.is_system);
     const firstIncludedIndex = list.findIndex(message => !message.is_system);
     return {
         lastMessage: last?.mes ?? '',

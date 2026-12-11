@@ -361,7 +361,10 @@ async function checkFavoriteProcessing(page, viewport) {
   const record = panel.locator(`[data-record="${id}"]`);
   await record.getByText('AA', { exact: true }).waitFor();
   await record.locator('.play-assistant-meta .tea-star').click();
-  await page.waitForFunction(async () => (await runtime.listFavorites()).length === 1);
+  for (let deadline = Date.now() + 30_000; !(await page.evaluate(async () => (await runtime.listFavorites()).length === 1)); ) {
+    if (Date.now() > deadline) throw new Error('Timed out waiting for favorite');
+    await page.waitForTimeout(20);
+  }
   const saved = await page.evaluate(async () => runtime.getFavorite((await runtime.listFavorites())[0].id));
   assert.equal(saved.text, 'AA'); assert.equal(saved.firstLine, 'AA', '收藏正文与列表文字只经过一次显示规则');
   if (viewport.width <= 760) await button('选择角色').click();

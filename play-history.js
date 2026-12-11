@@ -744,7 +744,7 @@ export function createPlayHistory({ readFile, writeFile, removeFile, enqueueClea
                 speakerAvatar: message.role === 'user' ? userIdentity.avatar ?? '' : character?.avatar ?? '' });
         }
         next.messages = messages; next.title = playChatTitle(chat).slice(0, 100); next.frozen = frozen;
-        const last = [...messages].reverse().find(message => message.role === 'assistant') ?? messages.at(-1);
+        const last = messages.findLast(message => message.role === 'assistant') ?? messages.at(-1);
         if (last) {
             const entry = cached.get(favoriteCacheKey(last));
             next.firstLine = [...(await readBody(entry.cacheId, entry.cacheRevision)).replace(/\s+/g, ' ')].slice(0, 160).join('');

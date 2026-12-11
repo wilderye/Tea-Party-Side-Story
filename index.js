@@ -88,18 +88,14 @@ function libraryBase(value) {
     return base;
 }
 async function request(url, options = {}) {
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    const timer = setTimeout(abort, 60_000);
-    options.signal?.addEventListener('abort', abort, { once: true });
-    if (options.signal?.aborted) abort();
-    try {
-        const response = await fetch(url, { ...options, signal: controller.signal });
-        if (!response.ok) throw new Error(`请求失败 HTTP ${response.status}`);
-        // Consume the body under the same timeout and cancellation as its headers.
-        const bytes = await response.arrayBuffer();
-        return new Response(bytes, { status: response.status, headers: response.headers });
-    } finally { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); }
+    const signal = options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)])
+        : AbortSignal.timeout(60_000);
+    const response = await fetch(url, { ...options, signal });
+    if (!response.ok) throw new Error(`请求失败 HTTP ${response.status}`);
+    // Consume the body under the same timeout and cancellation as its headers.
+    const bytes = await response.arrayBuffer();
+    return new Response(bytes, { status: response.status, headers: response.headers });
 }
 async function upload(name, value) {
     if (hostAdapter?.files) {

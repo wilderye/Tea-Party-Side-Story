@@ -89,6 +89,10 @@ async function verify(page, url, viewport) {
     assert.ok(recommended.endsWith('而非仅以人物的情感和关系来推动故事。'));
     const expected = await page.evaluate(async () => (await import('/play-settings.js')).RECOMMENDED_PLAY_PROMPT);
     assert.equal(recommended, expected, '推荐内容原样保留');
+    const contentSizing = await content.evaluate(node => ({ native: CSS.supports('field-sizing', 'content'), inlineHeight: node.style.height, height: node.getBoundingClientRect().height }));
+    if (contentSizing.native) assert.equal(contentSizing.inlineHeight, '', '支持 field-sizing 时不再通过 JS 写入内联高度');
+    else assert.ok(contentSizing.inlineHeight.endsWith('px'));
+    assert.ok(contentSizing.height >= 200, '多行推荐提示词能够自动撑高');
     assert.equal((await saved()).playPromptConfig.presets[0].content, '直接编辑后保存的默认提示词');
     await panel.locator('.tea-settings').evaluate(area => {
         area.scrollTop += area.querySelector('.play-prompt-settings').getBoundingClientRect().top - area.getBoundingClientRect().top;

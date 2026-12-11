@@ -98,6 +98,7 @@ async function verify(page, viewport, fallback, url) {
         const during = node.clientHeight;
         node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true, cancelable: true }));
         node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+        node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, ctrlKey: true, isComposing: false, bubbles: true, cancelable: true }));
         node.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', isComposing: false }));
         return { oldHeight, during };
     }, fallback);

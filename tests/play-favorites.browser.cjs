@@ -5,6 +5,12 @@ const { harness: base } = require('./play-processing.browser.cjs');
 const http = require('node:http'), fs = require('node:fs/promises'), path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
+async function waitForAsync(page, fn, arg) {
+ for (let deadline = Date.now() + 30_000; !(await page.evaluate(fn, arg)); ) {
+  if (Date.now() > deadline) throw new Error('Timed out waiting for async condition');
+  await page.waitForTimeout(20);
+ }
+}
 const harness = base.replace('<title>小剧场设置与原文编辑验证</title>', '<title>演出记录收藏与重新生成验证</title>')
  .replace('const state={settings,', 'const state=window.fixture={settings,')
  .replace('window.finishGeneration=resolve;', 'window.finishGeneration=resolve;window.failGeneration=reject;')
@@ -54,7 +60,7 @@ async function screenshot(page,name){
    const original=await page.evaluate(id=>runtime.getRound(id),ids.a);
    await record.getByRole('button',{name:'收藏演出记录',exact:true}).click();
    await page.waitForFunction(() => !runtime.favoriteOperations.hasPending());
-   await page.waitForFunction(async()=> (await runtime.listFavorites()).length===1);
+   await waitForAsync(page, async()=> (await runtime.listFavorites()).length===1);
    const originalFavorite = await page.evaluate(async () => runtime.getFavorite((await runtime.listFavorites())[0].id));
    assert.ok(originalFavorite.text.includes('全局已处理 甲的规则'));
    assert.doesNotMatch(originalFavorite.text, /默认隐藏的思考|默认隐藏状态|默认隐藏更新/);
@@ -86,7 +92,7 @@ async function screenshot(page,name){
    await record.getByRole('button',{name:'下一个结果',exact:true}).click();
    await record.getByRole('button',{name:'收藏演出记录',exact:true}).click();
    await page.waitForFunction(() => !runtime.favoriteOperations.hasPending());
-   await page.waitForFunction(async()=> (await runtime.listFavorites()).length===2);
+   await waitForAsync(page, async()=> (await runtime.listFavorites()).length===2);
    await record.getByRole('button',{name:'上一个结果',exact:true}).click();
    const replacement=await generate(record.getByRole('button',{name:'重新生成',exact:true}),'<content>替换第一份结果</content>');
    const replaced=await page.evaluate(id=>runtime.getRound(id),ids.a);
@@ -112,7 +118,7 @@ async function screenshot(page,name){
    const sourceRecord=panel.locator(`[data-record="${generated.roundId}"]`);
    await sourceRecord.getByRole('button',{name:'收藏演出记录',exact:true}).click();
    await page.waitForFunction(() => !runtime.favoriteOperations.hasPending());
-   await page.waitForFunction(async()=> (await runtime.listFavorites()).length===3);
+   await waitForAsync(page, async()=> (await runtime.listFavorites()).length===3);
    await button('我的收藏').click();
    assert.deepEqual(await panel.getByRole('navigation',{name:'收藏分类'}).locator('button').allTextContents(),['独立剧场','随文剧场','演出记录']);
    assert.equal(await panel.locator('.tea-list-heading:visible').count(),0);
@@ -190,7 +196,7 @@ async function screenshot(page,name){
    assert.equal(await reader.getByRole('textbox',{name:'收藏内容',exact:true}).inputValue(),favoriteText);
    await reader.getByRole('button',{name:'取消',exact:true}).click();
    await reader.getByRole('button',{name:'取消收藏',exact:true}).click();
-   await page.waitForFunction(async()=> (await runtime.listFavorites()).length===2);
+   await waitForAsync(page, async()=> (await runtime.listFavorites()).length===2);
    assert.deepEqual(errors,[]);
    console.log(JSON.stringify({viewport,checks:'分类、独立收藏、空标题编辑、失败保存、设置返回、追加和替换、失败与停止、刷新恢复、图标和手机对齐',errors}));
    await context.close();

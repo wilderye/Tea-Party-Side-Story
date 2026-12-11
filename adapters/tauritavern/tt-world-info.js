@@ -647,7 +647,7 @@ export async function scanTtWorldInfo({
         scanState = nextScanState;
     }
 
-    const orderedActivated = [...activatedList].sort(sortDesc);
+    const orderedActivated = activatedList.toSorted(sortDesc);
     const beforeList = [];
     const afterList = [];
     const anBefore = [];

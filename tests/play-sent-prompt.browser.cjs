@@ -174,7 +174,10 @@ assert.ok(harness.includes('return createPreparedPlayRequest'));
             assert.ok((await viewer.locator('pre').textContent()).includes('分支第二条专属提示词'));
             await viewer.getByRole('button', { name: '关闭提示词查看', exact: true }).click();
             await branch.locator('.play-assistant-message').last().getByRole('button', { name: '收藏演出记录', exact: true }).click();
-            await page.waitForFunction(async () => (await runtime.listFavorites()).length === 1);
+            for (let deadline = Date.now() + 30_000; !(await page.evaluate(async () => (await runtime.listFavorites()).length === 1)); ) {
+                if (Date.now() > deadline) throw new Error('Timed out waiting for favorite');
+                await page.waitForTimeout(20);
+            }
             await button('我的收藏').click(); await button('演出记录').click();
             await panel.locator('.tea-story').first().click();
             const favoriteReader = panel.locator('.play-favorite-reading').filter({ visible: true });

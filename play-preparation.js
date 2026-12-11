@@ -3,9 +3,7 @@
 const coordinators = new WeakMap();
 
 function deferred() {
-    let resolve;
-    const promise = new Promise(done => { resolve = done; });
-    return { promise, resolve };
+    return Promise.withResolvers();
 }
 
 async function waitFor(promise, signal) {

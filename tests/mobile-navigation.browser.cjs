@@ -80,9 +80,9 @@ async function nativeTouchScroll(page, selector, pixels, { fixed = false } = {})
         area.addEventListener('scrollend', () => { nativeProof.finished = true; area.removeEventListener('scroll', track); }, { once: true });
     });
     await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-    for (let step = 1; step <= 8; step++) {
-        await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - pixels * step / 8 }] });
-        await page.waitForTimeout(18);
+    for (let step = 1; step <= 5; step++) {
+        await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - pixels * step / 5 }] });
+        await page.waitForTimeout(8);
     }
     await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await page.waitForFunction(() => nativeProof.finished);

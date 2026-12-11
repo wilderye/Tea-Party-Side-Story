@@ -33,9 +33,9 @@ function isUnsupportedHostWriteError(body) {
 }
 
 function createHostReadOnlyError(cause) {
-    const error = new Error('当前环境（Web Host 预览模式）不支持写入本地文件，已切换为只读降级模式。');
+    const error = new Error('当前环境（Web Host 预览模式）不支持写入本地文件，已切换为只读降级模式。',
+        cause ? { cause } : undefined);
     error.code = 'host_read_only';
-    if (cause) error.cause = cause;
     return error;
 }
 
@@ -205,7 +205,7 @@ export function createBrowserPlayHistory(ctx, diagnostics) {
     function connect() {
         if (workerUnavailable) return null;
         if (connecting) return connecting;
-        connecting = new Promise(resolve => { ready = resolve; });
+        ({ promise: connecting, resolve: ready } = Promise.withResolvers());
         try {
             worker = new SharedWorker(new URL(`./play-storage-worker.js?v=${workerVersion}`, import.meta.url),
                 { type: 'module', name: `teahouse-play-history-v${workerVersion}` });
