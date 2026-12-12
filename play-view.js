@@ -1066,7 +1066,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         if (content.hidden) content.hidden = false;
         if (feed.getAttribute('aria-busy') !== 'false') feed.setAttribute('aria-busy', 'false');
         let shown = visibleIds.size - visibleRows.length, next = null;
-        for (const row of visibleRows.toReversed()) {
+        for (const row of [...visibleRows].reverse()) {
             const cached = records.get(row.id); if (!cached?.round) continue;
             let view = views.get(row.id);
             if (!view) {

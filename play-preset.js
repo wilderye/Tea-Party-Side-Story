@@ -228,7 +228,7 @@ export async function preparePlayPreset(context, modules, environment, options) 
             const replacement = await messages.create('user', settings.send_if_empty, 'emptyUserMessageReplacement');
             if (completion.canAfford(replacement)) completion.insert(replacement, 'chatHistory');
         }
-        for (const [index, prompt] of history.toReversed().entries()) {
+        for (const [index, prompt] of [...history].reverse().entries()) {
             const message = await messages.create(prompt.role, substitute(prompt.content), `chatHistory-${history.length - index}`);
             if (settings.names_behavior === 1 && prompt.name) await message.setName(manager.sanitizeName(prompt.name));
             const media = prompt.extra?.media ?? [];

@@ -1435,10 +1435,15 @@ export function createTheatrePanel(ctx, state, actions) {
                     event.stopImmediatePropagation();
                     settingsLayer.querySelector('button')?.focus({ preventScroll: true });
                 }, true);
+                const focusableSelector = 'button,input,textarea,select,summary,a[href],[tabindex]';
+                const isFocusableControl = node => !node.disabled && node.tabIndex >= 0
+                    && !node.closest('[hidden],[inert],[aria-hidden="true"]')
+                    && (typeof node.checkVisibility === 'function'
+                        ? node.checkVisibility()
+                        : Boolean(node.offsetParent || node.getClientRects().length) && getComputedStyle(node).visibility !== 'hidden');
                 panelHost.addEventListener('keydown', event => {
                     if (event.key === 'Tab' && !settingsLayer) {
-                        const controls = [...panel.querySelectorAll('button,input,textarea,select,summary,a[href],[tabindex]')]
-                            .filter(node => !node.disabled && node.tabIndex >= 0 && node.checkVisibility() && !node.closest('[hidden],[inert],[aria-hidden="true"]'));
+                        const controls = [...panel.querySelectorAll(focusableSelector)].filter(isFocusableControl);
                         if (controls.length) {
                             const current = controls.indexOf(document.activeElement);
                             event.preventDefault(); controls[(current + (event.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
@@ -1447,8 +1452,7 @@ export function createTheatrePanel(ctx, state, actions) {
                     }
                     if (!settingsLayer || event.key !== 'Tab') return;
                     const regions = [settingsLayer, ...(!media.matches ? [...panel.querySelectorAll(':scope > .tea-catalog:not([hidden])')] : [])];
-                    const controls = regions.flatMap(node => [...node.querySelectorAll('button, input, textarea, select, summary, a[href], [tabindex]')])
-                        .filter(node => !node.disabled && node.tabIndex >= 0 && node.checkVisibility() && !node.closest('[hidden], [inert], [aria-hidden="true"]'));
+                    const controls = regions.flatMap(node => [...node.querySelectorAll(focusableSelector)]).filter(isFocusableControl);
                     if (!controls.length) return;
                     const current = controls.indexOf(document.activeElement);
                     const next = (current + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;

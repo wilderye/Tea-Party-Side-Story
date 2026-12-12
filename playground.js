@@ -53,7 +53,7 @@ function retryReason(error) {
  * This module neither evaluates outputs nor broadcasts SillyTavern events.
  */
 export function createPlayground({ history, captureEnvironment, isCurrent, prepareRequest,
-    diagnostics, session, onSaveError = () => {}, enabled = () => true, uuid = () => crypto.randomUUID(), now = () => new Date().toISOString() }) {
+    diagnostics, session, onSaveError = () => {}, enabled = () => true, uuid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, now = () => new Date().toISOString() }) {
     const jobs = new Map();
     const listeners = new Set();
     const favoriteOperations = createPlayFavoriteOperations(diagnostics);
