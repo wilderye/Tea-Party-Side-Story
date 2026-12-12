@@ -79,7 +79,7 @@ async function screenshot(page, name) {
             assert.equal(await header.locator('.teahouse-update-new').evaluate(node => getComputedStyle(node).color), 'rgb(229, 57, 53)');
             await screenshot(page, `plugin-update-collapsed-${viewport.width}-${type}.png`);
             await header.click();
-            assert.equal(await row.locator('span').first().innerText(), '版本：0.5.3');
+            assert.equal(await row.locator('span').first().innerText(), '版本：0.5.4');
             assert.equal(await row.locator('.teahouse-update-new').count(), 0);
             assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
             await screenshot(page, `plugin-update-expanded-${viewport.width}-${type}.png`);
@@ -107,7 +107,7 @@ async function screenshot(page, name) {
             await header.click();
             assert.equal(await row.getByRole('button').isVisible(), false);
             assert.equal(await row.locator('.teahouse-update-new').count(), 0);
-            assert.equal(await row.locator('span').first().innerText(), '版本：0.5.3');
+            assert.equal(await row.locator('span').first().innerText(), '版本：0.5.4');
             await screenshot(page, `plugin-update-current-${viewport.width}-${type}.png`);
             assert.deepEqual(errors, []);
             console.log(JSON.stringify({ viewport, type, title: await page.title(), checks: 'collapsed badge, version row, red badges, disabled updating, failure toast, retry, success and reload, latest hides controls', errors }));

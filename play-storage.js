@@ -205,7 +205,7 @@ export function createBrowserPlayHistory(ctx, diagnostics) {
     function connect() {
         if (workerUnavailable) return null;
         if (connecting) return connecting;
-        ({ promise: connecting, resolve: ready } = Promise.withResolvers());
+        connecting = new Promise(resolve => { ready = resolve; });
         try {
             worker = new SharedWorker(new URL(`./play-storage-worker.js?v=${workerVersion}`, import.meta.url),
                 { type: 'module', name: `teahouse-play-history-v${workerVersion}` });

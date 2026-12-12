@@ -83,7 +83,7 @@ async function open(context, query) {
     assert.equal(await page.locator('[data-nextjs-dialog],vite-error-overlay').count(), 0);
     await page.locator('.inline-drawer-header').click();
     await page.locator('.teahouse-plugin-update-actions button').waitFor();
-    await page.waitForFunction(() => document.querySelector('.teahouse-plugin-update>span').textContent === '版本：0.5.3');
+    await page.waitForFunction(() => document.querySelector('.teahouse-plugin-update>span').textContent === '版本：0.5.4');
     return { page, errors };
 }
 async function assertWarning(page, visible) {
@@ -104,7 +104,7 @@ async function verifyLayout(page) {
     assert.equal(await drawer.locator('.inline-drawer-header svg,.inline-drawer-header .fa-mug-hot').count(), 0);
     assert.equal(await drawer.locator('.inline-drawer-header>.inline-drawer-icon.fa-circle-chevron-down').count(), 1);
     const row = page.locator('.teahouse-plugin-update');
-    assert.equal(await row.locator('span').first().innerText(), '版本：0.5.3');
+    assert.equal(await row.locator('span').first().innerText(), '版本：0.5.4');
     const version = await row.locator('span').first().boundingBox();
     const actions = await row.locator('.teahouse-plugin-update-actions').boundingBox();
     const rowBox = await row.boundingBox();

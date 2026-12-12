@@ -48,7 +48,7 @@ export function getPlayPersonaSession(ctx, getPersonas) {
         const legacyPersonaChanged = !events.PERSONA_CHANGED && events.SETTINGS_UPDATED && event === events.SETTINGS_UPDATED;
         const hostSelection = personaChanged || legacyPersonaChanged ? readCurrent() : null;
         if (events.CHAT_CHANGED && event === events.CHAT_CHANGED) {
-            ({ promise: changed, resolve: finish } = Promise.withResolvers());
+            changed = new Promise(resolve => { finish = resolve; });
             chatChanges.add(changed);
         }
         try {
