@@ -528,7 +528,7 @@ dialog.popup.teahouse-dialog:has(#teahouse-panel-host) .popup-content { width:10
     :is(#teahouse-panel,.tea-panel-surface) .tea-excerpt { max-height:320px; overflow:hidden; }
     :is(#teahouse-panel,.tea-panel-surface) .tea-excerpt .tea-body { display:flow-root; }
     :is(#teahouse-panel,.tea-panel-surface) .tea-excerpt .tea-body>:last-child { margin-bottom:0; }
-    :is(#teahouse-panel,.tea-panel-surface) .tea-long:not(.tea-expanded) .tea-excerpt { mask-image:linear-gradient(to bottom,#000 calc(100% - 80px),transparent); }
+    :is(#teahouse-panel,.tea-panel-surface) .tea-long:not(.tea-expanded) .tea-excerpt { -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 80px),transparent); mask-image:linear-gradient(to bottom,#000 calc(100% - 80px),transparent); }
     :is(#teahouse-panel,.tea-panel-surface) .tea-expanded .tea-excerpt { max-height:none; overflow:visible; }
     :is(#teahouse-panel,.tea-panel-surface) .tea-fold { display:flex; width:auto; min-width:48px; gap:8px; margin:0 auto; border-radius:0!important; position:relative; font-size:12px; }
     :is(#teahouse-panel,.tea-panel-surface) .tea-fold svg { width:16px; height:16px; }
