@@ -64,6 +64,14 @@ async function verifySections(page, viewport) {
     assert.deepEqual(metrics.prompt, ['44px', viewport.width <= 760 ? '16px' : '14px'], '提示词下拉框保留现有样式');
     assert.equal(metrics.noteMargin, '4px'); assert.equal(metrics.apiPadding, '12px');
     assert.deepEqual(metrics.continuePadding, ['0px', '0px'], '续写设置去掉与说明之间重复的留白');
+    const collapse = settings.getByRole('switch', { name: '折叠茶会选集长文', exact: true });
+    const alignment = await collapse.evaluate(node => {
+        const row = node.closest('label'), heading = row.querySelector('strong').getBoundingClientRect(), control = node.getBoundingClientRect();
+        const description = document.getElementById(node.getAttribute('aria-describedby')).getBoundingClientRect();
+        return { centers: Math.abs(heading.top + heading.height / 2 - control.top - control.height / 2), descriptionTop: description.top, rowBottom: row.getBoundingClientRect().bottom };
+    });
+    assert.ok(alignment.centers < 1, '折叠选项标题与开关居中对齐');
+    assert.ok(alignment.descriptionTop >= alignment.rowBottom, '折叠选项说明单独放在下面');
     await api.selectOption('tavern');
     await settings.locator('.play-regex-list>summary').click();
     await settings.evaluate(area => {

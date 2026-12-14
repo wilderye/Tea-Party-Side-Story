@@ -195,7 +195,8 @@ export function createTheatrePanel(ctx, state, actions) {
         return {
             signature: JSON.stringify({ scope, mode, mobile: media.matches, page: catalog.page, starts: catalog.desktopStarts,
                 type: catalog.type, query: catalog.query, searchOpen: catalog.mobileSearchOpen, selected: catalog.selectedId,
-                expanded: [...catalog.expanded], size: mobilePageSize(), enabled: state.settings.enabled, showGore: state.settings.showGore, sort: sortMode(),
+                expanded: [...catalog.expanded], collapseCommunityLongText: state.settings.collapseCommunityLongText === true,
+                size: mobilePageSize(), enabled: state.settings.enabled, showGore: state.settings.showGore, sort: sortMode(),
                 order: randomOrders.get(orderKey()), favorites: state.settings.favorites, error: state.personalError }),
             entries: [...(isRecordFavorites() ? recordEntries() : state.entries).values()].map(item =>
                 [item.id, item.title, item.type, item.body, item.author, item.gore, item.publishedAt, item.favorite?.revision]),
@@ -514,6 +515,7 @@ export function createTheatrePanel(ctx, state, actions) {
             }
             for (const article of panel.querySelectorAll('.tea-feed-entry')) {
                 const body = article.querySelector('.tea-body'), toggle = article.querySelector('.tea-fold');
+                if (!toggle) continue;
                 const long = article.dataset.previewClipped === 'true' || body.scrollHeight > 320;
                 article.classList.toggle('tea-long', long); toggle.hidden = !long;
                 const clipped = long && !catalog.expanded.has(article.dataset.id);
@@ -1187,28 +1189,32 @@ export function createTheatrePanel(ctx, state, actions) {
         const article = element('article', undefined, 'tea-feed-entry'); article.dataset.id = item.id; article.setAttribute('aria-label', item.title);
         article.classList.toggle('tea-expanded', catalog.expanded.has(item.id)); article.append(articleHeader(item, number, number === 1));
         const excerpt = element('div', undefined, 'tea-excerpt'); excerpt.id = `tea-body-${item.id.replaceAll(':', '-')}`;
-        const preview = item.body.length > 2048 ? item.body.slice(0, 2048) : item.body;
-        let full;
-        const shortened = markdownBody({ ...item, body: preview });
-        if (catalog.expanded.has(item.id)) { full = preview === item.body ? shortened : markdownBody(item); excerpt.append(full); }
-        else excerpt.append(shortened);
-        article.dataset.previewClipped = String(preview !== item.body); article.append(excerpt);
-        const fold = iconButton(catalog.expanded.has(item.id) ? 'up' : 'down', `${catalog.expanded.has(item.id) ? '收起' : '展开全文'}：${item.title}`, () => {
-            const list = panel.querySelector('.tea-list'), closing = catalog.expanded.has(item.id), above = article.getBoundingClientRect().top < list.getBoundingClientRect().top;
-            if (closing) catalog.expanded.delete(item.id); else catalog.expanded.add(item.id);
-            if (!closing && !full) full = preview === item.body ? shortened : markdownBody(item);
-            excerpt.replaceChildren(closing ? shortened : full);
-            article.classList.toggle('tea-expanded', !closing); fold.replaceChildren(glyph(closing ? 'down' : 'up'));
-            if (!closing) fold.append(element('span', '收起'));
-            fold.title = `${closing ? '展开全文' : '收起'}：${item.title}`; fold.setAttribute('aria-label', fold.title); fold.setAttribute('aria-expanded', String(!closing));
-            if (closing && above) {
-                list.scrollTop += article.getBoundingClientRect().top - list.getBoundingClientRect().top;
-                mobileNavigation?.ignoreScroll(list);
-            }
-            measureBodies();
-        });
-        fold.classList.add('tea-fold'); fold.setAttribute('aria-controls', excerpt.id); fold.setAttribute('aria-expanded', String(catalog.expanded.has(item.id)));
-        if (catalog.expanded.has(item.id)) fold.append(element('span', '收起')); article.append(fold);
+        if (scope === 'community' && state.settings.collapseCommunityLongText !== true) {
+            article.classList.add('tea-expanded'); excerpt.append(markdownBody(item)); article.append(excerpt);
+        } else {
+            const preview = item.body.length > 2048 ? item.body.slice(0, 2048) : item.body;
+            let full;
+            const shortened = markdownBody({ ...item, body: preview });
+            if (catalog.expanded.has(item.id)) { full = preview === item.body ? shortened : markdownBody(item); excerpt.append(full); }
+            else excerpt.append(shortened);
+            article.dataset.previewClipped = String(preview !== item.body); article.append(excerpt);
+            const fold = iconButton(catalog.expanded.has(item.id) ? 'up' : 'down', `${catalog.expanded.has(item.id) ? '收起' : '展开全文'}：${item.title}`, () => {
+                const list = panel.querySelector('.tea-list'), closing = catalog.expanded.has(item.id), above = article.getBoundingClientRect().top < list.getBoundingClientRect().top;
+                if (closing) catalog.expanded.delete(item.id); else catalog.expanded.add(item.id);
+                if (!closing && !full) full = preview === item.body ? shortened : markdownBody(item);
+                excerpt.replaceChildren(closing ? shortened : full);
+                article.classList.toggle('tea-expanded', !closing); fold.replaceChildren(glyph(closing ? 'down' : 'up'));
+                if (!closing) fold.append(element('span', '收起'));
+                fold.title = `${closing ? '展开全文' : '收起'}：${item.title}`; fold.setAttribute('aria-label', fold.title); fold.setAttribute('aria-expanded', String(!closing));
+                if (closing && above) {
+                    list.scrollTop += article.getBoundingClientRect().top - list.getBoundingClientRect().top;
+                    mobileNavigation?.ignoreScroll(list);
+                }
+                measureBodies();
+            });
+            fold.classList.add('tea-fold'); fold.setAttribute('aria-controls', excerpt.id); fold.setAttribute('aria-expanded', String(catalog.expanded.has(item.id)));
+            if (catalog.expanded.has(item.id)) fold.append(element('span', '收起')); article.append(fold);
+        }
         const footer = element('footer', undefined, 'tea-entry-footer'); footer.append(articleActions(item)); article.append(footer); return article;
     }
     function renderEditor(workspace) {
@@ -1296,6 +1302,17 @@ export function createTheatrePanel(ctx, state, actions) {
         renderAppearanceSetting(reading);
         renderFontSourceSetting(reading);
         renderFontSizeSetting(reading, () => panel.style.setProperty('--tea-body-size', `${bodyFontSize()}px`));
+        const collapseSetting = element('section', undefined, 'tea-content-preference');
+        const collapseRow = element('label', undefined, 'tea-setting-row');
+        const collapseToggle = element('input'); collapseToggle.type = 'checkbox'; collapseToggle.checked = state.settings.collapseCommunityLongText === true;
+        collapseToggle.setAttribute('role', 'switch'); collapseToggle.setAttribute('aria-label', '折叠茶会选集长文');
+        collapseToggle.setAttribute('aria-describedby', 'tea-collapse-community-description');
+        collapseRow.append(element('strong', '折叠茶会选集长文'), collapseToggle);
+        const collapseDescription = element('p', '仅手机端茶会选集生效', 'tea-setting-description'); collapseDescription.id = 'tea-collapse-community-description';
+        collapseSetting.append(collapseRow, collapseDescription);
+        collapseToggle.addEventListener('change', () => {
+            state.settings.collapseCommunityLongText = collapseToggle.checked; actions.saveSettings();
+        });
         const spacing = element('div', undefined, 'tea-setting-row tea-desktop-setting');
         const choices = element('div', undefined, 'tea-choice'); choices.setAttribute('aria-label', '目录间距');
         for (const [value, name] of [[false, '舒展'], [true, '紧凑']]) {
@@ -1312,6 +1329,7 @@ export function createTheatrePanel(ctx, state, actions) {
                 render({ resetPosition: scope !== 'play' });
             }); row.append(element('strong', '每页篇数'), size); reading.append(row);
         }
+        reading.append(collapseSetting);
         if (actions.playground) renderPlayRetrySettings(group('自动重试'), state.settings, actions.saveSettings);
         if (actions.diagnostics) diagnosticsView = renderDiagnostics(area, actions.diagnostics, viewState?.logs);
         if (actions.playground) renderPlayContinuationSettings(group('小剧场续写'), state.settings, actions.saveSettings);

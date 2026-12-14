@@ -25,7 +25,7 @@ const state=window.fixture={settings:{enabled:true,pageSize:5,favorites:Object.f
 let finish;
 const context={POPUP_TYPE:{TEXT:1,CONFIRM:2},POPUP_RESULT:{AFFIRMATIVE:1,CANCELLED:0},callGenericPopup:async()=>window.approveLeave??false,
 Popup:class{constructor(panel,type,text,options){this.dlg=document.createElement('dialog');this.dlg.className='popup';this.dlg.innerHTML='<div class="popup-body"><div class="popup-content"></div><div class="popup-crop-wrap" style="display:none"></div><textarea class="popup-input" style="display:none"></textarea><div class="popup-inputs" style="display:none"></div><div class="popup-controls"></div></div><div class="popup-button-close" style="display:none"></div>';this.dlg.querySelector('.popup-content').append(panel);this.options=options}show(){document.body.append(this.dlg);this.dlg.showModal();this.options.onOpen();return new Promise(r=>finish=r)}async complete(){if(await this.options.onClosing()){this.dlg.remove();finish()}}}};
-const ui=createTheatrePanel(()=>context,state,{loaded:Promise.resolve(),saveSettings(){},toggleFavorite(id){delete state.settings.favorites[id]},updateLibrary(){window.updateCalls=(window.updateCalls||0)+1;state.updating=true;state.statusKind='update';state.status='正在检查更新…';ui.refresh();},
+const ui=createTheatrePanel(()=>context,state,{loaded:Promise.resolve(),saveSettings(){window.settingsSaves=(window.settingsSaves||0)+1},toggleFavorite(id){delete state.settings.favorites[id]},updateLibrary(){window.updateCalls=(window.updateCalls||0)+1;state.updating=true;state.statusKind='update';state.status='正在检查更新…';ui.refresh();},
 async saveManuscript(draft){if(window.failSave)throw Error('模拟保存失败');const item={...state.manuscripts.get(draft.id),...draft,id:draft.id||'local:new',publishedAt:'2026-01-01T00:00:00Z'};state.manuscripts.set(item.id,item);return item},async deleteManuscript(id){state.manuscripts.delete(id);delete state.settings.favorites[id]}});
 window.ui=ui;ui.open();
 </script>`;
@@ -33,6 +33,98 @@ async function settle(page) {
  await page.evaluate(()=>new Promise(resolve=>{
   let frames=0;const tick=()=>++frames===8?resolve():requestAnimationFrame(tick);requestAnimationFrame(tick);
  }));
+}
+async function verifyCommunityFolding(page, mobile) {
+ const panel = page.locator(':is(#teahouse-panel,.tea-panel-surface[data-active=true])');
+ const button = name => panel.getByRole('button', { name, exact: true }).filter({ visible: true });
+ const longBody = '开头。\n\n' + '合成长文。'.repeat(600) + '\n\n全文末尾标记。';
+ const tallBody = Array.from({ length: 40 }, (_, index) => '合成段落 ' + index + '。').join('\n\n');
+ await page.evaluate(({ longBody, tallBody }) => {
+  const state = window.fixture;
+  state.community.clear(); state.manuscripts.clear();
+  for (const [index, [id, title, body]] of [['test:long', '合成长文', longBody], ['test:tall', '合成多段正文', tallBody], ['test:short', '合成短文', '短文。']].entries()) {
+   state.community.set(id, { id, title, body, type: 'standalone', author: '测试作者', publishedAt: new Date(2026, 0, 3 - index).toISOString() });
+  }
+  state.manuscripts.set('local:long', { id: 'local:long', title: '合成长手稿', body: longBody, type: 'standalone' });
+  state.settings.favorites = { 'test:long': 1 }; window.ui.refresh();
+ }, { longBody, tallBody });
+ await settle(page);
+ const long = panel.locator('.tea-feed-entry[data-id="test:long"]');
+ const tall = panel.locator('.tea-feed-entry[data-id="test:tall"]');
+ const short = panel.locator('.tea-feed-entry[data-id="test:short"]');
+ const checkFull = async () => {
+  await settle(page);
+  if (mobile) {
+   assert.ok((await long.locator('.tea-body').innerText()).includes('全文末尾标记。'), '关闭时直接显示完整正文');
+   assert.equal(await panel.locator('.tea-fold').count(), 0, '关闭时既没有展开全文按钮，也没有收起按钮');
+   assert.equal(await long.locator('.tea-excerpt').evaluate(node => getComputedStyle(node).maxHeight), 'none', '关闭时正文没有高度裁切');
+   assert.equal(await tall.locator('.tea-body p').count(), 40, '关闭时保留全部段落');
+  } else {
+   assert.equal(await panel.locator('.tea-fold').count(), 0, '电脑端没有折叠按钮');
+   await panel.getByRole('button', { name: '合成长文', exact: true }).click();
+   assert.ok((await panel.locator('.tea-reading .tea-body').innerText()).includes('全文末尾标记。'), '电脑端保持全文阅读');
+  }
+ };
+ await checkFull();
+ await button('设置').click();
+ const toggle = panel.getByRole('switch', { name: '折叠茶会选集长文', exact: true });
+ assert.equal(await toggle.isChecked(), false, '设置缺失时默认关闭');
+ assert.equal(await toggle.evaluate(node => node.closest('.tea-settings-group').querySelector('h3').textContent), '阅读外观');
+ if (mobile) assert.equal(await toggle.evaluate(node => node.closest('.tea-content-preference').previousElementSibling.querySelector('select')?.getAttribute('aria-label')), '每页篇数', '折叠开关紧接每页篇数');
+ assert.equal(await toggle.evaluate(node => document.getElementById(node.getAttribute('aria-describedby')).textContent), '仅手机端茶会选集生效');
+ assert.deepEqual(await toggle.evaluate(node => ({ width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height })), { width: 48, height: 24 }, '沿用现有开关尺寸');
+ const alignment = await toggle.evaluate(node => {
+  const row = node.closest('label'), heading = row.querySelector('strong').getBoundingClientRect(), control = node.getBoundingClientRect();
+  const description = document.getElementById(node.getAttribute('aria-describedby')).getBoundingClientRect();
+  return { centers: Math.abs(heading.top + heading.height / 2 - control.top - control.height / 2), descriptionTop: description.top, rowBottom: row.getBoundingClientRect().bottom };
+ });
+ assert.ok(alignment.centers < 1, '主选项文字和开关垂直居中对齐');
+ assert.ok(alignment.descriptionTop >= alignment.rowBottom, '说明单独显示在标题和开关下面');
+ if (process.env.TEA_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.TEA_SCREENSHOT_DIR, mobile ? 'fold-settings-default-mobile.png' : 'fold-settings-default-desktop.png') });
+ const saves = await page.evaluate(() => window.settingsSaves || 0);
+ await toggle.focus(); await page.keyboard.press('Space');
+ assert.equal(await toggle.isChecked(), true, '键盘空格可以开启');
+ assert.equal(await page.evaluate(() => window.fixture.settings.collapseCommunityLongText), true);
+ assert.equal(await page.evaluate(() => window.settingsSaves), saves + 1, '切换后保存设置');
+ if (mobile) {
+  await page.setViewportSize({ width: 320, height: 844 }); await settle(page);
+  assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1), '窄屏设置没有横向溢出');
+  await page.setViewportSize({ width: 390, height: 844 }); await settle(page);
+ }
+ if (process.env.TEA_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.TEA_SCREENSHOT_DIR, mobile ? 'fold-settings-mobile.png' : 'fold-settings-desktop.png') });
+ await button(mobile ? '返回列表' : '设置').click(); await settle(page);
+ if (mobile) {
+  assert.equal(await long.locator('.tea-excerpt').evaluate(node => getComputedStyle(node).maxHeight), '320px', '开启时长文折叠');
+  assert.equal(await short.locator('.tea-fold').isVisible(), false, '短文不出现折叠按钮');
+  assert.equal(await tall.getByRole('button', { name: '展开全文：合成多段正文' }).isVisible(), true, '字符不多但高度超过限制的正文也折叠');
+  await long.getByRole('button', { name: '展开全文：合成长文' }).click(); await settle(page);
+  assert.ok((await long.locator('.tea-body').innerText()).includes('全文末尾标记。'), '手动展开后显示完整正文');
+  assert.equal(await long.getByRole('button', { name: '收起：合成长文' }).isVisible(), true, '手动展开后才出现收起按钮');
+  if (process.env.TEA_SCREENSHOT_DIR) {
+   await long.getByRole('button', { name: '收起：合成长文' }).scrollIntoViewIfNeeded();
+   await page.screenshot({ path: path.join(process.env.TEA_SCREENSHOT_DIR, 'fold-expanded-mobile.png') });
+  }
+ } else await checkFull();
+ await button('设置').click(); assert.equal(await toggle.isChecked(), true, '重新打开设置保留开启状态');
+ await toggle.setChecked(false);
+ await button(mobile ? '返回列表' : '设置').click(); await checkFull();
+ if (mobile && process.env.TEA_SCREENSHOT_DIR) {
+  await long.getByText('全文末尾标记。', { exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(process.env.TEA_SCREENSHOT_DIR, 'fold-disabled-mobile.png') });
+ }
+ for (const name of ['我的收藏', '亲笔手稿']) {
+  await button(name).click(); await settle(page);
+  if (mobile) assert.equal(await panel.locator('.tea-feed-entry').first().locator('.tea-fold').isVisible(), true, name + '保持原有折叠方式');
+  else assert.equal(await panel.locator('.tea-fold').count(), 0, name + '电脑端保持原有方式');
+ }
+ await button('茶会选集').click(); await checkFull();
+ await button('设置').click(); assert.equal(await toggle.isChecked(), false, '重新打开设置保留关闭状态');
+ await toggle.setChecked(true); await button(mobile ? '返回列表' : '设置').click(); await settle(page);
+ if (mobile) {
+  await long.getByRole('button', { name: '收起：合成长文' }).click(); await settle(page);
+  assert.equal(await long.getByRole('button', { name: '展开全文：合成长文' }).isVisible(), true, '重新启用后仍可收起');
+ }
+ await page.reload(); await panel.waitFor();
 }
 async function verifyLibraryTags(page, mobile) {
  const panel = page.locator(':is(#teahouse-panel,.tea-panel-surface[data-active=true])');
@@ -51,6 +143,9 @@ async function verifyLibraryTags(page, mobile) {
  await settle(page);
 
  if (mobile) {
+  await button('设置').click();
+  await panel.getByRole('switch', { name: '折叠茶会选集长文', exact: true }).setChecked(true);
+  await button('返回列表').click(); await settle(page);
   const entry = panel.locator('.tea-feed-entry[data-id="test:story-standalone"]');
   assert.ok((await entry.locator('.tea-body').innerText()).includes('<char><user>{{char}}{{user}} <story>标签</story>'), '手机选集预览保留四种占位符');
   await entry.getByRole('button', { name: '展开全文：选集独立故事' }).click();
@@ -137,7 +232,7 @@ async function verifyLayout(page,mobile) {
   const state=window.fixture;state.community.clear();state.community.set('test:code',{id:'test:code',title:'合成代码块',type:'standalone',body});window.ui.refresh();
  },source);
  await settle(page);
- if(mobile){await panel.getByRole('button',{name:'展开全文：合成代码块',exact:true}).click();await settle(page);}
+ if(mobile)assert.equal(await panel.locator('.tea-fold').count(),0,'默认关闭时长代码块直接完整显示，不出现折叠按钮');
  assert.equal(await panel.locator('.tea-body pre code').filter({visible:true}).textContent(),code,'只改变视觉换行，代码内容原样显示');
  assert.equal(await panel.locator('pre strong, pre b').count(),0,'代码块内不再次解析 Markdown 或 HTML');
  const sizes=await panel.locator('pre').filter({visible:true}).evaluate(n=>({width:n.clientWidth,scrollWidth:n.scrollWidth,height:n.clientHeight,scrollHeight:n.scrollHeight}));
@@ -173,6 +268,7 @@ async function verifyLayout(page,mobile) {
    const panel=page.locator(':is(#teahouse-panel,.tea-panel-surface[data-active=true])');
    await panel.waitFor(); assert.equal(await page.title(),'茶话会操作回归');
    assert.equal(page.url(),'http://tea.test/');
+   await verifyCommunityFolding(page,mobile);
    await verifyLayout(page,mobile);
    const visibleButton=name=>panel.getByRole('button',{name,exact:true}).filter({visible:true});
    if(!mobile){
