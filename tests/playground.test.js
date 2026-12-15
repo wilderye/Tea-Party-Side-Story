@@ -205,16 +205,12 @@ test('生成中及尚未保存时保护 AI 消息；用户消息和旧消息仍�
     assert.equal(f.service.getState().phase, 'idle');
 });
 
-test('其他窗口明确结束并删除未完成消息后，迟到回复不重建消息或阻塞后续发送', async () => {
+test('I05/I07 目标删除后迟到回复不重建消息或阻塞后续发送', async () => {
     const f = fixture(), started = deferred(), finish = deferred();
     f.control.response = async () => { started.resolve(); return finish.promise; };
     const task = f.service.send({ prompt: '另一窗口将删除' }); await started.promise;
     const job = f.service.getState(), saved = await f.store.getRound(job.roundId);
-    await assert.rejects(f.createStore().removeReply(saved.id, saved.results), error => error.code === 'chat_busy');
-    const other = createPlayground({ history: f.createStore(), now: () => time(20) });
-    await other.finishUnfinishedChat(saved.id);
-    const stopped = await f.store.getRound(saved.id);
-    await f.createStore().removeReply(saved.id, stopped.results);
+    await f.createStore().removeReply(saved.id, saved.results);
     await f.createStore().removePrompt(saved.id, saved.prompt);
     finish.resolve('迟到的正文');
     assert.equal(await task, null);

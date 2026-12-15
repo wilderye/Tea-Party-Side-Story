@@ -649,9 +649,11 @@ async function verify(page, url, viewport) {
     await page.getByRole('button',{name:'打开小剧场面板',exact:true}).click();
     await button('剧场演出').click();await button('历史记录').click();
     await directory.locator(`[data-chat-id="${longId}"]`).locator('.play-history-open').click();
-    await branch.getByRole('button',{name:'结束未完成回复',exact:true}).click();
     await branch.getByText('已保存中断片段',{exact:true}).waitFor();
-    await branch.getByRole('button',{name:'结束未完成回复',exact:true}).waitFor({state:'detached'});
+    assert.equal(await branch.getByRole('button',{name:'结束未完成回复',exact:true}).count(),0);
+    const restoredReply=branch.locator('.play-assistant-message').last();
+    assert.equal(await restoredReply.getByRole('button',{name:'重新生成',exact:true}).isDisabled(),false);
+    assert.equal(await restoredReply.getByRole('button',{name:'续写',exact:true}).isDisabled(),false);
     await verifyConcurrentControls(page, panel, branch);
     assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1), '无横向溢出');
     assert.deepEqual(errors, []);

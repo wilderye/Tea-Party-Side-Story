@@ -14,7 +14,6 @@ export function createPlayChatFavorites(history, display) {
         const depths = playMessageDepths(chat.messages);
         for (const message of chat.messages) {
             const result = message.role === 'user' ? message : message.results.find(result => result.id === message.selectedResultId);
-            if (result.status === 'unfinished') continue;
             const identity = { messageId: message.id, resultId: message.role === 'user' ? null : result.id, bodyRevision: result.bodyRevision };
             const existing = cached.get(favoriteCacheKey(identity));
             if (!existing || (existing.degraded === true && !isDegraded)) {

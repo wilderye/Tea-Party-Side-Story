@@ -1,5 +1,5 @@
 export function playJobCanStop(job) {
-    return !!job && ['preparing', 'generating', 'retry-wait'].includes(job.phase);
+    return !!job && !job.closed && ['preparing', 'generating', 'retry-wait'].includes(job.phase);
 }
 
 export function getPlayComposerAction({ prompt = '', chatMode = false, lastRole = null, jobs = [], allowStop = true } = {}) {
@@ -10,8 +10,7 @@ export function getPlayComposerAction({ prompt = '', chatMode = false, lastRole 
 }
 
 export function playResultIsPending(result, jobs = [], pending = []) {
-    return !!result && (['unfinished', 'preparing', 'generating', 'retry-wait'].includes(result.status)
-        || jobs.some(job => playJobCanStop(job) && (job.resultId === result.id || job.replaceResultId === result.id))
+    return !!result && (jobs.some(job => playJobCanStop(job) && (job.resultId === result.id || job.replaceResultId === result.id))
         || pending.some(operation => ['begin', 'result'].includes(operation.kind) && operation.resultId === result.id));
 }
 
@@ -21,7 +20,7 @@ export function playMessageIsPending(message, jobs = [], pending = []) {
 }
 
 export function playPendingOperationsForAction(action, pending = []) {
-    return ['edit', 'again'].includes(action) ? pending.filter(operation => operation.saving !== false) : pending;
+    return ['edit', 'again', 'continue'].includes(action) ? pending.filter(operation => operation.saving === true) : pending;
 }
 
 export function getPlayActionPermission(action, { chat, round, message, messageId, result, resultId, role = 'assistant',
@@ -51,11 +50,6 @@ export function getPlayActionPermission(action, { chat, round, message, messageI
             return blocked('empty_prompt', '请先输入小剧场提示词');
         }
         if (jobs.some(job => playJobCanStop(job) && (job.roundId ?? job.requestedRoundId) === chat?.id)) {
-            return busy('这条聊天正在生成或尚未保存，请结束并保存后再操作。');
-        }
-    } else if (action === 'finish') {
-        if (jobs.some(job => playJobCanStop(job) && (job.roundId ?? job.requestedRoundId) === chat?.id)
-            || pending.some(operation => ['begin', 'result'].includes(operation.kind))) {
             return busy('这条聊天正在生成或尚未保存，请结束并保存后再操作。');
         }
     } else if (['send', 'favorite-chat', 'delete-chat', 'truncate'].includes(action)) {

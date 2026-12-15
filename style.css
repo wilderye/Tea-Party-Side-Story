@@ -640,6 +640,7 @@ dialog.popup.teahouse-dialog:has(#teahouse-panel-host) .popup-content { width:10
 }
 :is(#teahouse-panel,.tea-panel-surface) .play-feed { display:flex; flex-direction:column; padding:0; overflow-x:hidden; overflow-anchor:none; scrollbar-gutter:stable; scroll-behavior:auto; }
 :is(#teahouse-panel,.tea-panel-surface) .play-feed-content { display:flow-root; flex:none; width:100%; max-width:840px; margin:0 auto; padding:30px; }
+:is(#teahouse-panel,.tea-panel-surface) .play-chat-feed>.play-feed-content { margin-top:auto; }
 :is(#teahouse-panel,.tea-panel-surface) .play-record { margin:0; padding:0; border:0; background:none; border-radius:0; }
 :is(#teahouse-panel,.tea-panel-surface) .play-message { --play-message-inset:24px; position:relative; padding:18px var(--play-message-inset) 12px; }
 :is(#teahouse-panel,.tea-panel-surface) :is(.play-record>.play-message,.play-chat-feed .play-message) { --play-message-inset:0px; padding:0; }

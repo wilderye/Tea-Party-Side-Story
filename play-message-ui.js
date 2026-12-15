@@ -5,7 +5,7 @@ import { restorePlayElementPosition } from './play-reading-position.js';
 
 const activePhases = new Set(['preparing', 'generating', 'retry-wait']);
 export const playResultStatusText = { preparing: '正在准备', generating: '正在生成', 'retry-wait': '等待自动重试',
-    unfinished: '未完成', failed: '生成失败', stopped: '已停止' };
+    failed: '生成失败', stopped: '已停止' };
 
 let replyToolsId = 0, replyToolsDismissalBound = false;
 
@@ -191,24 +191,23 @@ export function renderPlayReply(output, result, { displayText, job, error, ancho
             : `正在进行第 ${job.retry.attempt}/${job.retry.maxRetries} 次自动重试。`
         : '';
     const errorMessage = result.status === 'failed' ? result.error?.message || '' : '';
-    const renderHtml = ['complete', 'stopped', 'failed'].includes(result.status);
-    const signature = result.text ? JSON.stringify([renderHtml, name, displayText]) : `${result.status}:${!!errorMessage}:${!!retryMessage}`;
+    const waiting = activePhases.has(job?.phase);
+    const renderHtml = !waiting;
+    const signature = result.text ? JSON.stringify([renderHtml, name, displayText]) : `${waiting ? job.phase : result.status}:${!!errorMessage}:${!!retryMessage}`;
     if (!editing && output.signature !== signature) {
         if (result.text) {
             if (displayText.trim()) renderPlayText(output.box, displayText, anchor, renderHtml, true, { name });
             else output.box.replaceChildren(element('p', '内容已隐藏', 'play-result-empty'));
         } else if (errorMessage || retryMessage) output.box.replaceChildren();
         else {
-            const waiting = activePhases.has(result.status);
-            const message = waiting ? playResultStatusText[result.status] : result.status === 'failed' ? '这次没有收到回复。'
-                : result.status === 'stopped' ? '这次生成已停止。' : result.status === 'unfinished' ? '这次生成未完成，没有已保存的正文。' : playResultStatusText[result.status] || '';
+            const message = waiting ? playResultStatusText[job.phase] : result.status === 'stopped' ? '这次生成已停止。' : '这次没有收到回复。';
             const text = element('p', message, waiting ? 'play-waiting' : 'play-result-empty');
             text.setAttribute('role', 'status'); text.dataset.readAnchor = `${anchor}/0`; output.box.replaceChildren(text);
         }
         output.signature = signature;
     }
-    output.box.dataset.status = result.status;
-    tools?.classList.toggle('is-generating', activePhases.has(result.status));
+    output.box.dataset.status = waiting ? job.phase : result.status;
+    tools?.classList.toggle('is-generating', waiting);
     error.textContent = retryMessage || errorMessage; error.hidden = !(retryMessage || errorMessage) || editing;
     error.setAttribute('role', retryMessage ? 'status' : 'alert');
     error.classList.toggle('is-saving', !!retryMessage); error.dataset.readAnchor = `${anchor}/error`;

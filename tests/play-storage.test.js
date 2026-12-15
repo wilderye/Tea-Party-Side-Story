@@ -211,7 +211,7 @@ test('楼层显隐命令通过后台通道传递完整范围和冲突版本', as
     assert.deepEqual(messages[0].args, args);
 });
 
-test('后台保存允许生成中切换和编辑旧版本，删除仍核对目标内容并保护全部版本', async t => {
+test('后台保存允许切换和编辑旧版本，删除仍核对目标内容和全部版本', async t => {
     const f = memoryFiles(), initial = await f.begin(), oldId = initial.results[0].id;
     await f.store.saveResult(initial.id, oldId, { text: '旧版本已保存', status: 'complete', finishedAt: time(1) });
     const next = await f.begin({ roundId: initial.id, operation: 'another' });
@@ -239,7 +239,7 @@ test('后台保存允许生成中切换和编辑旧版本，删除仍核对目�
     assert.equal(edited.messages[1].results.find(result => result.id === nextId).status, 'unfinished');
     const confirmedEdit = await f.store.getChat(chat.id);
     const expectedResults = confirmedEdit.messages[1].results.map(({ id, text }) => ({ id, text }));
-    await assert.rejects(history.removeMessage(chat.id, reply.id, undefined, { expectedResults }), { code: 'chat_busy' });
+    await assert.rejects(history.removeMessage(chat.id, reply.id, undefined, { expectedResults: expectedResults.slice(0, 1) }), { code: 'delete_conflict' });
     await assert.rejects(history.removeMessage(chat.id, user.id, undefined, { expectedText: '已经改变的用户消息' }), { code: 'delete_conflict' });
     const removed = await history.removeMessage(chat.id, user.id, undefined, { expectedText: user.text });
     assert.equal(removed.messages.length, 1);

@@ -230,8 +230,15 @@ export function createPlayground({ history, captureEnvironment, isCurrent, prepa
                 assertAction(action,
                     { chat: current, message: target, chatMode, resultId: continueResultId ?? replaceResultId, isLast: !target || target === current.messages.at(-1) },
                     [...jobs.values()].filter(other => !other.closed && other !== job).map(readJob));
-                if (operation === 'regenerate' && playResultIsPending({ id: replaceResultId }, [], session.pendingOperations(roundId))) {
-                    await abortable(() => session.flush(roundId), job.controller.signal);
+                if ((continueResultId || replaceResultId) && session.pendingOperations(roundId).length) {
+                    await abortable(() => session.flush(roundId, Infinity, { resultId: continueResultId ?? replaceResultId,
+                        messageIds: current.messages.filter(message => message.role === 'user' && (chatMode || current.startMessageIds.includes(message.id)))
+                            .map(message => message.id),
+                        resultIds: chatMode ? current.messages.filter(message => message.role === 'assistant' && message.id !== target?.id)
+                            .map(message => message.selectedResultId) : [] }), job.controller.signal);
+                    current = session.currentChat(roundId);
+                    assertAction(action, { chat: current, messageId, chatMode, resultId: continueResultId ?? replaceResultId },
+                        [...jobs.values()].filter(other => !other.closed && other !== job).map(readJob));
                 }
                 if (continueResultId) {
                     const target = current.messages.flatMap(message => message.results ?? []).find(result => result.id === continueResultId);
@@ -420,17 +427,6 @@ export function createPlayground({ history, captureEnvironment, isCurrent, prepa
         getChat: (id, options) => historyAction('读取分支聊天', () => session.getChat(id, options)),
         getChatWindow: (id, options) => historyAction('读取分支聊天显示范围', () => session.getChatWindow(id, options)),
         ensureChat: (id, options) => session.ensureChat(id, options),
-        async finishUnfinishedChat(id) {
-            assertAction('finish', { chatId: id });
-            await session.mutate(id, async () => {
-                const chat = await history.getChat(id);
-                for (const message of chat.messages) for (const result of message.results ?? []) {
-                    if (result.status === 'unfinished') await historyAction('结束未完成回复', () => history.saveResult(id, result.id,
-                        { status: 'stopped', finishedAt: now() }));
-                }
-                return history.getChat(id);
-            });
-        },
         async createBranch(id, messageId, revision) {
             await session.ensureChat(id);
             assertAction('branch', { chatId: id, messageId });

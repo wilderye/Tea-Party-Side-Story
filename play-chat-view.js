@@ -162,7 +162,6 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
             const permissions = messagePermissions(message, active);
             for (const button of view.node.querySelectorAll('[data-chat-action]')) button.disabled = !permissions[button.dataset.chatAction];
             if (view.reply) view.reply.stop.disabled = deletingFrom !== null;
-            if (view.finish) view.finish.disabled = deletingFrom !== null || mutating || settings.enabled === false;
         }
         for (const button of menuItems.children) button.disabled = !menuPermission(button.dataset.chatAction, active);
     }
@@ -521,14 +520,6 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
 
             reply.continueBtn.title = message.hidden ? '请先显示此楼层再续写' : '续写';
             reply.stop.hidden = !showPlayReplyStop(playground.getState(result.id), !!session || playground.getStates().filter(job => activePhases.has(job.phase)).length > 1);
-            if (result.status === 'unfinished' && !ownJobs().length) {
-                if (!view.finish) {
-                    view.finish = textButton('结束未完成回复', async () => {
-                        const confirmed = await ctx().callGenericPopup(element('p', '保留已经保存的文字，并结束这条未完成回复？如果其他页面仍在生成这条回复，它后续生成的文字将不再保存。'), ctx().POPUP_TYPE.CONFIRM, '', { okButton: '结束回复', cancelButton: '取消' });
-                        if (confirmed === ctx().POPUP_RESULT.AFFIRMATIVE) await run(() => playground.finishUnfinishedChat(chat.id));
-                    }); reply.actions.append(view.finish);
-                }
-            } else { view.finish?.remove(); view.finish = null; }
         }
         syncMessageDeletion(view);
         return node;

@@ -279,7 +279,7 @@ test('版本选择只写元数据；编辑后只写改变的正文，消息删�
     assert.deepEqual(restarted.startMessageIds, restarted.messages.map(message => message.id));
 });
 
-test('同一聊天生成期间可修改旧消息；保护生成目标、批量删除和重复发送', async () => {
+test('I01/I13 存储中的历史状态不限制读取、编辑与分支，既有数据修改仍保存', async () => {
     const f = memoryFiles(), initial = await seed(f), resultId = randomUUID();
     const chat = await f.store.begin({ roundId: initial.id, chatMode: true, operation: 'send', prompt: '新消息',
         character: characterA, context: contextA, resultId, startedAt: time(10) });
@@ -287,14 +287,8 @@ test('同一聊天生成期间可修改旧消息；保护生成目标、批量�
     await f.store.editMessage(chat.id, chat.messages[1].id, { text: '旧回复已修改', expectedText: '开头一', resultId: chat.messages[1].selectedResultId });
     await f.store.setMessagesHidden(chat.id, [chat.messages[1].id], true);
     await f.store.renameChat(chat.id, '生成时改名');
-    await assert.rejects(f.store.editMessage(chat.id, chat.messages[3].id, { text: '禁止修改', expectedText: '', resultId }), { code: 'chat_busy' });
-    await assert.rejects(f.store.removeMessage(chat.id, chat.messages[3].id), { code: 'chat_busy' });
-    await assert.rejects(f.store.setMessagesHidden(chat.id, [chat.messages[0].id, chat.messages[3].id], true), { code: 'chat_busy' });
-    await assert.rejects(f.store.truncateChat(chat.id, chat.messages[0].id), { code: 'chat_busy' });
-    await assert.rejects(f.store.begin({ roundId: chat.id, chatMode: true, operation: 'send', prompt: '重复发送',
-        character: characterA, context: contextA, resultId: randomUUID(), startedAt: time(11) }), { code: 'chat_busy' });
     assert.equal((await f.store.createBranch(chat.id, chat.messages[1].id)).messages.length, 2);
-    await assert.rejects(f.store.createBranch(chat.id, chat.messages[3].id), { code: 'chat_busy' });
+    assert.equal((await f.store.createBranch(chat.id, chat.messages[3].id)).messages.length, 4);
     await f.store.removeMessage(chat.id, chat.messages[2].id);
     await f.store.saveResult(chat.id, resultId, { text: '生成完成', status: 'complete', finishedAt: time(12) });
     const current = await f.store.getChat(chat.id);
@@ -385,7 +379,6 @@ test('分支请求追加当前历史、同分支锁定、不同分支并发和�
     await prepared.promise;
     assert.equal(service.availability({ chatId: chat.id }).available, false);
     await assert.rejects(service.sendChat(chat.id, { ...target, prompt: '禁止重复' }), { code: 'busy' });
-    await assert.rejects(service.finishUnfinishedChat(chat.id), { code: 'busy' });
     const b = service.sendChat(branch.id, { ...target, prompt: '分支B下一轮' });
     while (requests.length < 2) await new Promise(resolve => setTimeout(resolve, 0));
     assert.deepEqual(requests[0].environment.branchHistory.map(message => message.text), ['雨夜重逢的完整提示词', '开头一']);
@@ -457,20 +450,6 @@ test('历史预览只读末层选中正文，全文搜索只读各层选中版�
     assert.equal(f.writes.slice(writeStart).filter(name => name.startsWith('teahouse-play-body-')).length, 1);
     const saved = await f.store.getChat(chat.id);
     assert.deepEqual(saved.messages.slice(0, 4), chat.messages, '轻量检查点不会写入占位正文');
-});
-
-test('刷新后的未完成分支可明确结束并保留文字', async () => {
-    const f = memoryFiles(), initial = await seed(f), resultId = randomUUID();
-    await f.store.begin({ roundId: initial.id, chatMode: true, operation: 'send', prompt: '中断的请求',
-        character: characterA, context: contextA, resultId, startedAt: time(10) });
-    await f.store.saveResult(initial.id, resultId, { text: '已保存的部分正文', status: 'unfinished', finishedAt: null });
-    const service = createPlayground({ history: f.createStore(), prepareRequest: async () => ({ send: async () => '新的回复' }),
-        captureEnvironment: () => ({ character: characterA, context: contextA, independent: true }), isCurrent: () => true });
-    await service.finishUnfinishedChat(initial.id);
-    const stopped = await f.store.getChat(initial.id);
-    assert.equal(stopped.messages.at(-1).results[0].text, '已保存的部分正文');
-    assert.equal(stopped.messages.at(-1).results[0].status, 'stopped');
-    assert.equal((await service.sendChat(initial.id, { character: characterA, characterId: initial.characterId, prompt: '继续聊' })).result.text, '新的回复');
 });
 
 test('长对话末尾保存只读写活跃正文，未改名的提示词节选标题不变', async () => {

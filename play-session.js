@@ -115,21 +115,51 @@ export function createPlaySession(history, { onSaveError = () => {}, onChange = 
         const item = entry(id);
         return expected && item.revisions.has(expected) ? item.chat?.revision : expected;
     }
-    async function flush(id, boundary = Infinity) {
+    function dependsOn(item, operation, dependencies) {
+        if (!dependencies || dependencies.all) return true;
+        if (operation.kind === 'begin' && !item.chat?.revision) return true;
+        const { resultId, messageId } = operation.target;
+        return !!resultId && (resultId === dependencies.resultId || resultId === dependencies.replaceResultId
+            || dependencies.resultIds?.includes(resultId))
+            || !resultId && !!messageId && (messageId === dependencies.messageId || dependencies.messageIds?.includes(messageId));
+    }
+    function discardInvalid(item) {
+        item.pending = item.pending.filter(operation => {
+            if (!operation.failed) return true;
+            const { resultId, messageId } = operation.target;
+            return resultId ? item.chat?.messages.some(message => message.results?.some(result => result.id === resultId))
+                : messageId ? item.chat?.messages.some(message => message.id === messageId) : true;
+        });
+    }
+    async function flush(id, boundary = Infinity, dependencies) {
         const item = entry(id);
-        if (item.running) { await item.running; return flush(id, boundary); }
-        let failedTarget;
+        if (item.running) { await item.running.catch(() => {}); return flush(id, boundary, dependencies); }
+        discardInvalid(item);
         const work = async () => {
             let value;
-            while (item.pending.length && item.pending[0].sequence <= boundary) {
-                const operation = item.pending[0];
+            for (const operation of [...item.pending]) {
+                if (operation.sequence > boundary || !item.pending.includes(operation)) continue;
+                const required = dependsOn(item, operation, dependencies);
+                if (operation.failed && !required) continue;
+                const blocked = item.pending.find(previous => previous.sequence < operation.sequence && previous.failed
+                    && dependsOn(item, previous, operation.dependencies));
+                if (blocked) { if (required) throw blocked.error; continue; }
+                operation.saving = true; operation.failed = false; operation.error = null;
                 try {
+                    changed(id, 'saving', operation.target);
                     value = await operation.run();
-                    operation.value = value; confirm(item, value); item.pending.shift(); changed(id, 'saved', operation.target);
+                    operation.value = value; confirm(item, value);
+                    item.pending.splice(item.pending.indexOf(operation), 1); discardInvalid(item); changed(id, 'saved', operation.target);
                 } catch (error) {
-                    if (operation.kind === 'mutation') item.pending.shift();
-                    else { if (error && typeof error === 'object') saveErrors.add(error); onSaveError(error); }
-                    failedTarget = operation.target; throw error;
+                    operation.error = error; operation.failed = true;
+                    if (operation.kind === 'mutation' || ['result_missing', 'message_missing', 'chat_missing', 'result_finished'].includes(error?.code)) {
+                        item.pending.splice(item.pending.indexOf(operation), 1);
+                    }
+                    if (operation.kind !== 'mutation') { if (error && typeof error === 'object') saveErrors.add(error); onSaveError(error); }
+                    operation.saving = false; changed(id, 'save-error', operation.target);
+                    if (required) throw error;
+                } finally {
+                    operation.saving = false;
                 }
             }
             return value;
@@ -138,14 +168,16 @@ export function createPlaySession(history, { onSaveError = () => {}, onChange = 
         try { return await task; }
         finally {
             if (item.running === task) item.running = null;
-            if (failedTarget) changed(id, 'save-error', failedTarget);
         }
     }
-    function enqueue(id, kind, run, target = {}, auto = true) {
+    function enqueue(id, kind, run, target = {}, auto = true, dependencies = target) {
         changed(id, 'content', target);
-        const item = entry(id), operation = { kind, run, target, sequence: item.sequence };
+        const item = entry(id), operation = { kind, run, target, dependencies, sequence: item.sequence, saving: false, failed: false };
         item.pending.push(operation);
-        const completion = auto ? Promise.resolve().then(() => flush(id, operation.sequence)).then(() => operation.value) : null;
+        const completion = auto ? Promise.resolve().then(() => flush(id, operation.sequence, dependencies)).then(() => {
+            if (operation.error) throw operation.error;
+            return operation.value;
+        }) : null;
         completion?.catch(() => {});
         return { sequence: operation.sequence, completion };
     }
@@ -195,7 +227,11 @@ export function createPlaySession(history, { onSaveError = () => {}, onChange = 
         const change = enqueue(id, 'begin', async () => {
             const value = await history.begin({ ...input, returnChat: true, expectedRevision: revision(id, input.expectedRevision) });
             return value.format === 2 ? value : await history.getChat(id);
-        }, { resultId: input.resultId, messageId: input.messageId ?? input.assistantMessageId });
+        }, { resultId: input.resultId, messageId: input.messageId ?? input.assistantMessageId }, true,
+        { resultId: input.resultId, replaceResultId: input.replaceResultId, all: ['send', 'reply'].includes(input.operation),
+            messageIds: item.chat.messages.filter(message => message.role === 'user').map(message => message.id),
+            resultIds: item.chat.messages.filter(message => message.role === 'assistant'
+                && message.id !== (input.messageId ?? input.assistantMessageId)).map(message => message.selectedResultId) });
         return { id, ...change };
     }
     function updateResult(id, resultId, patch) {
@@ -205,8 +241,9 @@ export function createPlaySession(history, { onSaveError = () => {}, onChange = 
         changed(id, 'content', { resultId });
     }
     function finish(id, resultId, update, auto = true) {
-        updateResult(id, resultId, update);
-        const operation = enqueue(id, 'result', () => history.saveResult(id, resultId, update, { withChat: true }), { resultId }, auto);
+        const patch = clone(update);
+        updateResult(id, resultId, patch);
+        const operation = enqueue(id, 'result', () => history.saveResult(id, resultId, patch, { withChat: true }), { resultId }, auto);
         entry(id).active.delete(resultId);
         return operation;
     }
@@ -258,7 +295,7 @@ export function createPlaySession(history, { onSaveError = () => {}, onChange = 
     }
     return {
         pendingOperations: id => (id ? [chats.get(id)].filter(Boolean) : [...chats.values()]).flatMap(item =>
-            item.pending.map(operation => ({ chatId: item.chat?.id, kind: operation.kind, saving: !!item.running, ...operation.target }))),
+            item.pending.map(operation => ({ chatId: item.chat?.id, kind: operation.kind, saving: operation.saving, failed: operation.failed, ...operation.target }))),
         currentChat: id => clone(entry(id).chat),
         currentRound: id => entry(id).chat ? playStartRound(clone(entry(id).chat)) : null,
         currentResult: (id, resultId) => clone(result(id, resultId)),
@@ -344,7 +381,7 @@ export function createPlaySession(history, { onSaveError = () => {}, onChange = 
                     item.chat = next;
                 } else if (!value && !item.pending.some(operation => operation.kind !== 'mutation') && !item.active.size) item.chat = null;
                 return value;
-            });
+            }, {}, true, { all: true });
             try { return await operation.completion; }
             catch (error) { item.pending = item.pending.filter(task => task.sequence !== operation.sequence); throw error; }
         },

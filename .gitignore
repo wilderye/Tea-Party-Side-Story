@@ -109,3 +109,5 @@ README.md
 !tests/host-isolation.test.js
 !tests/tauritavern-contracts.test.js
 !tests/tauritavern-compat.browser.cjs
+!tests/play-generation-invariants.test.js
+!tests/play-generation-invariants.browser.cjs

@@ -715,7 +715,6 @@ export function createPlayHistory({ readFile, writeFile, removeFile, enqueueClea
         const character = directory.characters.find(character => character.id === chat.characterId);
         for (const message of chat.messages) {
             const result = message.role === 'user' ? message : message.results.find(result => result.id === message.selectedResultId);
-            if (result.status === 'unfinished') continue;
             const identity = { messageId: message.id, resultId: message.role === 'user' ? null : result.id, bodyRevision: result.bodyRevision };
             const key = favoriteCacheKey(identity);
             const existing = cached.get(key);

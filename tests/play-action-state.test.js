@@ -47,6 +47,7 @@ async function generating(f, chatMode = false) {
     const chat = await f.service.getChat(f.id), message = chat.messages[1];
     const running = await f.start(() => chatMode ? f.service.generateChatVersion(f.id, message.id) : f.service.generateAnother(f.id));
     await f.service.setMessageVersion(f.id, message.id, f.oldId, running.call.id);
+    await f.service.session.flush(f.id);
     return running;
 }
 
@@ -58,7 +59,7 @@ test('同一状态的演出和聊天目标使用相同规则，准备、生成�
         message.results.find(result => result.id === running.call.id).status = status;
         for (const [action, allowed] of Object.entries(expected)) {
             const targets = [{ chat, messageId: message.id, resultId: f.oldId }, { round: playStartRound(chat), resultId: f.oldId }];
-            for (const target of targets) assert.equal(getPlayActionPermission(action, target).available, allowed, status + ' ' + action);
+            for (const target of targets) assert.equal(getPlayActionPermission(action, { ...target, jobs: f.service.getStates() }).available, allowed, status + ' ' + action);
         }
     }
     running.call.options.onText('隐藏版本仍在生成');
@@ -159,7 +160,7 @@ test('生成完成但尚未保存时只保护该版本，保存确认后两种�
     }
 });
 
-for (const chatMode of [false, true]) test((chatMode ? '聊天' : '演出') + '保存失败后允许编辑和重新生成，复制仍保护尚未保存的版本', async t => {
+for (const chatMode of [false, true]) test((chatMode ? '聊天' : '演出') + '保存失败后允许编辑、重新生成和续写，复制仍保护尚未保存的版本', async t => {
     const f = await fixture(t), running = await generating(f, chatMode), events = [];
     f.service.subscribe(event => {
         if (event.type === 'save-error') events.push(f.service.getActionPermission('edit', { chatId: f.id, resultId: running.call.id }).available);
@@ -170,8 +171,8 @@ for (const chatMode of [false, true]) test((chatMode ? '聊天' : '演出') + '�
     assert.deepEqual(events, [true]);
     const chat = await f.service.getChat(f.id), message = chat.messages[1];
     for (const target of [{ chat, messageId: message.id }, { round: playStartRound(chat) }]) {
-        for (const action of ['edit', 'again']) assert.equal(f.service.getActionPermission(action, { ...target, resultId: running.call.id }).available, true);
-        for (const action of ['continue', 'favorite', 'branch', 'remove']) {
+        for (const action of ['edit', 'again', 'continue']) assert.equal(f.service.getActionPermission(action, { ...target, resultId: running.call.id }).available, true);
+        for (const action of ['favorite', 'branch', 'remove']) {
             assert.equal(f.service.getActionPermission(action, { ...target, resultId: running.call.id }).available, false);
         }
     }

@@ -72,7 +72,6 @@ test('用户编辑只更新选中回复的原文，保留归属与时间，迟�
 
 test('编辑冲突和保存失败都保留已保存的正文，重试不新增生成版本', async () => {
     const f = memoryFiles(), round = await f.begin(), id = round.results[0].id;
-    await assert.rejects(f.store.editResult(round.id, id, '提前修改', ''), /正在生成或尚未保存/);
     await f.store.saveResult(round.id, id, { status: 'complete', text: '原文', finishedAt: time(1) });
     await f.store.editResult(round.id, id, '窗口一修改', '原文');
     await assert.rejects(f.createStore().editResult(round.id, id, '窗口二修改', '原文'), /其他窗口修改/);
