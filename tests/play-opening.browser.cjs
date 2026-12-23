@@ -198,10 +198,155 @@ async function checkEmptyCharacters(page, errors) {
     await panel.getByText('没有演出记录', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
 }
+async function checkPlayInPluginWithoutChat(page, errors) {
+    const mobile = page.viewportSize().width <= 760;
+    await page.evaluate(async isMobile => {
+        ctx.characterId = null;
+        ctx.characters.push({ avatar: 'U.png', name: '未玩角色B', data: { extensions: { regex_scripts: [] } } });
+        ctx.extensionSettings.character_allowed_regex.push('U.png');
+        if (!isMobile) {
+            await testHistory.renameCharacter('B.png', null);
+            await testHistory.renameCharacter('A.png', null);
+        }
+        fixture.community.set('standalone-1', { id: 'standalone-1', title: '无聊天游玩一', type: 'standalone', author: '作者', body: '第一篇独立剧场正文', publishedAt: '2026-01-02' });
+        fixture.community.set('standalone-2', { id: 'standalone-2', title: '无聊天游玩二', type: 'standalone', author: '作者', body: '第二篇独立剧场正文', publishedAt: '2026-01-01' });
+    }, mobile);
+    await page.getByRole('button', { name: '打开小剧场面板', exact: true }).click();
+    const panel = page.locator(':is(#teahouse-panel,.tea-panel-surface[data-active=true])');
+    const button = name => panel.getByRole('button', { name, exact: true }).filter({ visible: true });
+    const playButton = mobile
+        ? panel.locator('.tea-feed-entry[data-id="standalone-1"] .play-in-plugin')
+        : button('在插件中游玩');
+    await playButton.click();
+    await panel.locator('.play-people').getByRole('button', { name: '未玩角色B', exact: true }).waitFor();
+    if (mobile) {
+        assert.equal(await panel.locator('.play-people .play-person[aria-pressed="true"]').count(), 0, '未选择角色时不得误高亮未玩角色');
+        await button('茶会选集').click();
+        await button('剧场演出').click();
+        await panel.locator('.play-people').getByRole('button', { name: '未玩角色B', exact: true }).click();
+        const inputAfterCancel = panel.locator('.play-page').getByRole('textbox', { name: '小剧场提示词', exact: true });
+        await inputAfterCancel.waitFor();
+        assert.equal(await inputAfterCancel.inputValue(), '', '放弃选角后再进入角色不误填旧剧场');
+        await button('关闭面板').click();
+        await panel.waitFor({ state: 'detached' });
+        await page.evaluate(() => { window.location.reload(); });
+        await page.waitForFunction(() => window.ready);
+        await page.evaluate(() => {
+            ctx.characterId = null;
+            ctx.characters.push({ avatar: 'U.png', name: '未玩角色B', data: { extensions: { regex_scripts: [] } } });
+            ctx.extensionSettings.character_allowed_regex.push('U.png');
+            fixture.community.set('standalone-1', { id: 'standalone-1', title: '无聊天游玩一', type: 'standalone', author: '作者', body: '第一篇独立剧场正文', publishedAt: '2026-01-02' });
+        });
+        await page.getByRole('button', { name: '打开小剧场面板', exact: true }).click();
+        await panel.locator('.tea-feed-entry[data-id="standalone-1"] .play-in-plugin').click();
+        await panel.locator('.play-people').getByRole('button', { name: '未玩角色B', exact: true }).waitFor();
+    }
+    await panel.locator('.play-people').getByRole('button', { name: '未玩角色B', exact: true }).click();
+    const input = panel.locator('.play-page').getByRole('textbox', { name: '小剧场提示词', exact: true });
+    await input.waitFor();
+    assert.equal(await input.inputValue(), '第一篇独立剧场正文', '选定角色后自动填入刚点击的小剧场正文');
+    assert.equal(await input.evaluate(node => document.activeElement === node), true, '自动填入后聚焦输入框');
+    assert.deepEqual(errors, []);
+}
+async function checkFollowMainChatVsManualSelection(page, errors) {
+    const mobile = page.viewportSize().width <= 760;
+    await page.evaluate(() => {
+        ctx.characterId = null;
+        ctx.characters.push(
+            { avatar: 'U.png', name: '未玩角色B', data: { extensions: { regex_scripts: [] } } },
+            { avatar: 'D.png', name: '目标角色A', data: { extensions: { regex_scripts: [] } } },
+        );
+        ctx.extensionSettings.character_allowed_regex.push('U.png', 'D.png');
+        fixture.community.set('follow-entry', { id: 'follow-entry', title: '跟随验证剧场', type: 'standalone', author: '作者', body: '跟随验证剧场正文', publishedAt: '2026-01-03' });
+    });
+    await page.getByRole('button', { name: '打开小剧场面板', exact: true }).click();
+    const panel = page.locator(':is(#teahouse-panel,.tea-panel-surface[data-active=true])');
+    const button = name => panel.getByRole('button', { name, exact: true }).filter({ visible: true });
+    await button('剧场演出').click();
+    await panel.locator('.play-people').getByRole('button', { name: '未玩角色B', exact: true }).waitFor();
+    await settle(page);
+    await button('茶会选集').click();
+    await button('关闭面板').click();
+    await panel.waitFor({ state: 'detached' });
+
+    await page.evaluate(() => {
+        ctx.characterId = 3;
+        ctx.chatId = 'D-main';
+        ctx.eventSource.emit(ctx.eventTypes.CHAT_CHANGED);
+    });
+    await page.getByRole('button', { name: '打开小剧场面板', exact: true }).click();
+    const playButton = mobile
+        ? panel.locator('.tea-feed-entry[data-id="follow-entry"] .play-in-plugin')
+        : button('在插件中游玩');
+    await playButton.click();
+    const input = panel.locator('.play-page').getByRole('textbox', { name: '小剧场提示词', exact: true });
+    await input.waitFor();
+    assert.equal(await input.inputValue(), '跟随验证剧场正文');
+    await panel.locator('.play-page .play-send').click();
+    await page.waitForFunction(() => captured.length === 1);
+    assert.equal(await page.evaluate(() => captured[0].character.avatar), 'D.png', '未手动切换时打开角色A聊天，发送对象必须为角色A而非未玩角色B');
+    await panel.locator('.play-assistant-meta .play-speaker').getByText('目标角色A', { exact: true }).waitFor();
+    await panel.locator('.play-waiting').getByText('正在生成', { exact: true }).waitFor();
+    await page.evaluate(() => finishGeneration('目标角色A的回复'));
+    await page.waitForFunction(() => runtime.getStates().length === 0 && !runtime.session.hasUnsaved());
+
+    await page.evaluate(() => {
+        ctx.characterId = 1;
+        ctx.chatId = 'B-main';
+        ctx.eventSource.emit(ctx.eventTypes.CHAT_CHANGED);
+    });
+    await panel.locator('.play-assistant-meta .play-speaker').getByText('测试乙', { exact: true }).first().waitFor();
+
+    if (mobile) await button('选择角色').click();
+    await panel.locator('.play-people').getByRole('button', { name: '未玩角色B', exact: true }).click();
+    await panel.getByText('没有演出记录', { exact: true }).waitFor();
+    await page.evaluate(() => {
+        ctx.characterId = 0;
+        ctx.chatId = 'A-main';
+        ctx.eventSource.emit(ctx.eventTypes.CHAT_CHANGED);
+    });
+    await button('茶会选集').click();
+    await playButton.click();
+    await input.waitFor();
+    await panel.locator('.play-page .play-send').click();
+    await page.waitForFunction(() => captured.length === 2);
+    assert.equal(await page.evaluate(() => captured[1].character.avatar), 'U.png', '用户手动切换过角色后，主聊天变化不强制切走');
+    await page.evaluate(() => finishGeneration('未玩角色B的回复'));
+    await page.waitForFunction(() => runtime.getStates().length === 0 && !runtime.session.hasUnsaved());
+
+    if (mobile) await button('选择角色').click();
+    await panel.locator('.play-people').getByRole('button', { name: '测试甲', exact: true }).click();
+    await panel.locator('.play-assistant-meta .play-speaker').getByText('测试甲', { exact: true }).first().waitFor();
+    await page.evaluate(() => {
+        ctx.characterId = 1;
+        ctx.chatId = 'B-main';
+        ctx.eventSource.emit(ctx.eventTypes.CHAT_CHANGED);
+    });
+    await panel.locator('.play-assistant-meta .play-speaker').getByText('测试乙', { exact: true }).first().waitFor();
+    assert.deepEqual(errors, []);
+}
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
     try {
+        for (const viewport of [{ width: 390, height: 844 }, { width: 1332, height: 896 }]) {
+            const context = await browser.newContext({ viewport, isMobile: viewport.width < 760, hasTouch: viewport.width < 760 });
+            const page = await context.newPage(), errors = [];
+            page.on('pageerror', error => errors.push(error.message));
+            await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.waitForFunction(() => window.ready);
+            await checkPlayInPluginWithoutChat(page, errors);
+            console.log(JSON.stringify({ viewport, mode: 'play-in-plugin-without-chat', passed: true, errors }));
+            await context.close();
+        }
+        for (const viewport of [{ width: 390, height: 844 }, { width: 1332, height: 896 }]) {
+            const context = await browser.newContext({ viewport, isMobile: viewport.width < 760, hasTouch: viewport.width < 760 });
+            const page = await context.newPage(), errors = [];
+            page.on('pageerror', error => errors.push(error.message));
+            await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.waitForFunction(() => window.ready);
+            await checkFollowMainChatVsManualSelection(page, errors);
+            console.log(JSON.stringify({ viewport, mode: 'follow-main-chat-vs-manual-selection', passed: true, errors }));
+            await context.close();
+        }
         for (const viewport of [{ width: 390, height: 844 }, { width: 1332, height: 896 }]) {
             const context = await browser.newContext({ viewport, isMobile: viewport.width < 760, hasTouch: viewport.width < 760 });
             const page = await context.newPage(), errors = [];

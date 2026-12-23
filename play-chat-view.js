@@ -125,7 +125,7 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
         try { ctx().accountStorage?.setItem('teahouse-play-chat-drafts-v1', JSON.stringify({ drafts: [...drafts].filter(([, text]) => text) })); }
         catch (error) { notify(`草稿暂未保存：${error.message}`); }
     }
-    const owner = () => characters.find(character => character.id === chat?.characterId) ?? selected;
+    const owner = () => (chat?.characterId ? characters.find(character => character.id === chat.characterId) : null) ?? selected;
     const target = () => ({ characterId: chat.characterId, character: { avatar: owner()?.avatar, name: owner()?.name } });
     const ownJobs = (jobs = playground.getStates()) => jobs.filter(job => (job.roundId ?? job.requestedRoundId) === chat?.id);
     const writeBlocked = () => !chat || chatUnavailable || mutating || loading || settings.enabled === false || messageEditing.busy;
@@ -215,7 +215,7 @@ export function createPlayChatView(ctx, settings, playground, promptFavorites, {
         characters = next;
         if (!selected) {
             const current = ctx().characters?.[ctx().characterId];
-            selected = characters.find(character => character.avatar === current?.avatar) ?? characters[0];
+            selected = (current?.avatar ? characters.find(character => character.avatar === current.avatar) : null) ?? characters[0];
         } else selected = characters.find(character => selected.id && character.id === selected.id)
             ?? characters.find(character => selected.avatar && character.avatar === selected.avatar) ?? selected;
         picker.render();

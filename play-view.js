@@ -37,7 +37,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
     const mobile = matchMedia('(max-width: 760px)');
     const characterPicker = createPlayCharacterPicker(ctx, {
         getCharacters: () => characters, getSelected: () => selected, onSelect: character => void chooseCharacter(character),
-        onBack: () => setBrowsing(false), backLabel: '返回演出记录',
+        onBack: () => { pendingEntry = null; setBrowsing(false); }, backLabel: '返回演出记录',
         isVisible: () => visible && (!mobile.matches || !!browsing) || !mobile.matches && suspended && root?.dataset.active === 'true',
         emptyText: () => charactersLoaded ? '酒馆里还没有角色' : '正在读取角色…',
         renderMeta(character) {
@@ -84,7 +84,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
     let characters = [], charactersLoaded = false, selected = null, current = null, currentError = '', root, visible = false, loaded = false, historyLoad = null;
     let refreshId = 0, saveTimer, layoutFrame, streamFrame = 0, activationFrame, activationTimer, startingRequest, latestRequest, pendingReveal, storageFailed = false;
     const resultMenu = createPlayResultMenu();
-    let browsing = null, lastMobile = mobile.matches;
+    let browsing = null, lastMobile = mobile.matches, manualSelection = false, pendingEntry = null;
     let inputSizingFrame, inputComposing = false;
     let favoriteRows = new Map(), favoritesReady = false, favoritesRefreshId = 0;
     const favoriteOperations = playground.favoriteOperations;
@@ -161,6 +161,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         return drafts.get(key);
     }
     function canWrite() { return !!selected?.avatar && settings.enabled !== false; }
+    function focusInput() { if (visible && canWrite()) input.focus({ preventScroll: true }); }
     function latestRound() {
         return records.get(rowsByCharacter.get(selected?.id)?.at(-1)?.id)?.round ?? null;
     }
@@ -555,7 +556,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         const jobs = playground.getStates();
         const multipleActive = jobs.filter(job => activePhases.has(job.phase)).length > 1;
         for (const [id, view] of views) {
-            const round = records.get(id)?.round, own = canWrite() && round?.characterId === selected?.id;
+            const round = records.get(id)?.round, own = canWrite() && !!round?.characterId && round.characterId === selected?.id;
             const result = round && selectedResult(round), job = result ? playground.getState(result.id) : { phase: 'idle' };
             view.stop.hidden = !result || !showPlayReplyStop(job, multipleActive);
             view.stop.dataset.resultId = job.resultId ?? '';
@@ -586,7 +587,7 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         }
     }
     function canGenerate(round) {
-        return !!round && canWrite() && round.characterId === selected?.id && actionPermission('another', round).available
+        return !!round && canWrite() && !!round.characterId && round.characterId === selected?.id && actionPermission('another', round).available
             && playground.availability().available && !isEditing(round.id) && !views.get(round.id)?.removing;
     }
     function canRewrite(round, result) {
@@ -812,7 +813,8 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         return { head, date, speaker };
     }
     function roundCharacter(round) {
-        return characters.find(character => character.id === round.characterId) ?? { name: round.results[0]?.context.characterName || '角色', avatar: null };
+        return (round?.characterId ? characters.find(character => character.id === round.characterId) : null)
+            ?? { name: round.results[0]?.context.characterName || '角色', avatar: null };
     }
     function createRecord(round) {
         const owner = roundCharacter(round);
@@ -1145,17 +1147,40 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         });
         return request.promise;
     }
+    function findCharacter(target, list = characters) {
+        if (!target) return null;
+        return (target.id ? list.find(item => item.id && item.id === target.id) : null)
+            ?? (target.avatar ? list.find(item => item.avatar && item.avatar === target.avatar) : null)
+            ?? null;
+    }
+    function consumePendingEntry() {
+        if (!pendingEntry) return false;
+        const entry = pendingEntry;
+        pendingEntry = null;
+        if (!canWrite()) return false;
+        replaceDraft({ text: entry.body, origin: { id: entry.id, title: entry.title }, mode: 'original' });
+        return true;
+    }
     async function chooseCharacter(character, internal = false) {
         if (!internal && messageEditing.busy) return;
-        if (characterKey(selected) === characterKey(character)) { if (mobile.matches) setBrowsing(false); return; }
+        syncCurrent();
+        if (!internal) manualSelection = !(current && character?.avatar && character.avatar === current.avatar);
+        if (characterKey(selected) === characterKey(character)) {
+            const filled = consumePendingEntry();
+            if (mobile.matches) setBrowsing(false);
+            if (filled) { updateComposer(); resizeInput(true); focusInput(); }
+            return;
+        }
         for (const view of views.values()) captureRecordEditors(view);
         latestRequest = null; pendingReveal = null;
         closeResults(false); rememberPosition(); selected = character;
         displayedCharacter = '';
+        const filled = consumePendingEntry();
         if (!visible) { renderPeople(); resumeNeedsRefresh = true; return; }
         displayLoad = null; void refreshDisplay(character);
-        if (mobile.matches) setBrowsing(false);
+        if (mobile.matches) { resumeNeedsRefresh = false; setBrowsing(false); }
         renderPeople(); renderHistory(); updateComposer(); restorePosition(positions.get(characterKey(selected)));
+        if (filled) { resizeInput(true); focusInput(); }
         await refresh();
     }
     async function refreshCharacters(isCurrent = () => true) {
@@ -1167,14 +1192,25 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         charactersLoaded = true;
         const currentRow = current && (characters.find(item => item.avatar === current.avatar) ?? { ...current, lastPlayedAt: null });
         if (currentRow) characters = [currentRow, ...characters.filter(item => item !== currentRow)];
-        selected = !selected ? currentRow ?? (mobile.matches ? null : characters[0]) ?? null
-            : characters.find(item => item.id && item.id === previous.id) ?? characters.find(item => item.avatar && item.avatar === previous.avatar) ?? currentRow ?? characters[0] ?? null;
+        const kept = findCharacter(previous);
+        if (manualSelection) {
+            if (kept) selected = kept;
+            else {
+                manualSelection = false;
+                selected = currentRow ?? (mobile.matches ? null : characters[0]) ?? null;
+            }
+        } else {
+            selected = currentRow ?? (mobile.matches ? null : kept ?? characters[0]) ?? null;
+        }
         if (!selected) browsing = true;
         const key = characterKey(selected);
         if (previous && !previous.id && selected?.id && previous.avatar === selected.avatar) {
             for (const map of [positions, drafts, historyWindows]) if (map.has(previousKey)) { map.set(key, map.get(previousKey)); map.delete(previousKey); }
             for (const request of requests.values()) if (request.key === previousKey) request.key = key;
             if (pendingReveal?.key === previousKey) pendingReveal.key = key;
+        } else if (previousKey !== key) {
+            displayedCharacter = '';
+            displayLoad = null;
         }
         return true;
     }
@@ -1183,12 +1219,22 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         await readingLoaded;
         if (suspended || !visible) { resumeNeedsRefresh = true; return; }
         if (mobile.matches && browsing) {
+            syncCurrent();
             const saved = await playground.listCharacters();
             if (visible && browsing) {
                 characters = mergePlayCharacters(saved, ctx().characters);
                 charactersLoaded = true;
-                selected = characters.find(character => character.id === selected?.id) ?? selected;
+                const currentRow = current && (characters.find(item => item.avatar === current.avatar) ?? { ...current, lastPlayedAt: null });
+                if (currentRow) characters = [currentRow, ...characters.filter(item => item !== currentRow)];
+                if (manualSelection) {
+                    const kept = findCharacter(selected);
+                    selected = kept ?? currentRow ?? null;
+                    if (!kept) manualSelection = false;
+                } else {
+                    selected = currentRow ?? null;
+                }
                 renderPeople();
+                updateBrowser();
             }
             resumeNeedsRefresh = true; return;
         }
@@ -1346,7 +1392,21 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
             // Reattaching the panel can reset scrollTop before its first layout.
             // Keep the saved position authoritative until that layout restores it.
             root = container; visible = true; restoringPosition = true; displayedCharacter = '';
-            syncCurrent(); browsing ??= !current; updateBrowser();
+            syncCurrent();
+            if (!manualSelection && current) {
+                if (selected?.avatar !== current.avatar) {
+                    selected = findCharacter(current) ?? { ...current, lastPlayedAt: null };
+                    displayLoad = null;
+                }
+                if (!pendingEntry && browsing === null) browsing = false;
+            } else if (!manualSelection && !current && mobile.matches) {
+                selected = null;
+                browsing = true;
+            } else {
+                browsing ??= !current;
+            }
+            updateBrowser();
+            if (charactersLoaded && (!mobile.matches || browsing)) renderPeople();
             resetHistoryWindow(rowsByCharacter.get(selected?.id) ?? []);
             renderHistory(); updateComposer();
             restorePosition(positions.get(characterKey(selected)));
@@ -1365,8 +1425,9 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
                 }, 0);
             });
         },
-        deactivate() {
+        deactivate({ keepPending = false } = {}) {
             suspended = false;
+            if (!keepPending) pendingEntry = null;
             for (const view of views.values()) if (!view.item.hidden) captureRecordEditors(view);
             const key = characterKey(selected);
             if (visible && (!cachedPosition || cachedPosition.key !== key || cachedPosition.inset !== readingInset()
@@ -1378,14 +1439,25 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
             cancelAnimationFrame(activationFrame); clearTimeout(activationTimer); cancelAnimationFrame(layoutFrame); cancelAnimationFrame(streamFrame); streamFrame = 0; resizeObserver.disconnect();
             cancelAnimationFrame(inputSizingFrame); inputSizingFrame = 0; inputComposing = false;
         },
-        close() { this.deactivate(); root = null; page.remove(); browser.remove(); },
-        suspend() {
+        close() {
+            this.deactivate();
+            if (!selected) browsing = null;
+            root = null; page.remove(); browser.remove();
+        },
+        suspend({ keepPending = false } = {}) {
             const rows = rowsByCharacter.get(selected?.id) ?? [], { start, end } = historyRange(rows);
             resumeNeedsRefresh ||= !!historyLoad || !loaded || !displayReady() || rows.slice(start, end).some(row => records.get(row.id)?.revision !== row.revision);
-            this.deactivate(); suspended = true;
+            this.deactivate({ keepPending }); suspended = true;
         },
         resume(container, { displayChanged = false, checkData = false } = {}) {
             root = container; visible = true; suspended = false;
+            syncCurrent();
+            if (!pendingEntry && !manualSelection && current && selected?.avatar !== current.avatar) {
+                selected = findCharacter(current) ?? { ...current, lastPlayedAt: null };
+                displayedCharacter = '';
+                displayLoad = null;
+                browsing = false;
+            }
             for (const view of views.values()) if (!view.item.hidden) restoreRecordEditors(view);
             const refreshNeeded = checkData || resumeNeedsRefresh || displayedCharacter !== characterKey(selected); resumeNeedsRefresh = false;
             restorePosition(positions.get(characterKey(selected)));
@@ -1408,13 +1480,25 @@ export function createPlayView(ctx, settings, playground, notify, diagnostics, p
         },
         getSelectedCharacter: () => selected,
         prepareLayout() { if (visible) { closeResults(false); for (const view of views.values()) captureRecordEditors(view); rememberPosition(true, false); saveViewState(); } },
-        focusInput() { if (visible && canWrite()) input.focus({ preventScroll: true }); },
+        focusInput,
+        focusPicker() {
+            if (!visible) return;
+            if (!browserBack.hidden) characterPicker.focus();
+            else browser.querySelector('input[type="search"], .play-person')?.focus({ preventScroll: true });
+        },
         canLeave: ({ ignoreEditing = false } = {}) => (ignoreEditing || !messageEditing.busy) && ![...views.values()].some(view => view.removing),
         async fillFromEntry(entry) {
-            await refreshCharacters(); if (!selected || !canWrite()) return false;
+            if (settings.enabled === false) return false;
+            await refreshCharacters();
+            if (!selected || !canWrite()) {
+                pendingEntry = { id: entry.id, title: entry.title, body: entry.body };
+                browsing = true;
+                return { filled: false, choosing: true };
+            }
+            pendingEntry = null;
             browsing = false;
             replaceDraft({ text: entry.body, origin: { id: entry.id, title: entry.title }, mode: 'original' });
-            return true;
+            return { filled: true, choosing: false };
         },
     };
 }

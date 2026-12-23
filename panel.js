@@ -590,7 +590,7 @@ export function createTheatrePanel(ctx, state, actions) {
         settingsBackground = [...panel.children].filter(node => media.matches || !node.classList.contains('tea-catalog'))
             .map(node => ({ node, ariaHidden: node.getAttribute('aria-hidden') }));
         const view = playRoute === 'play' ? playView : chatView;
-        view?.suspend();
+        view?.suspend({ keepPending: true });
         mobileNavigation?.suspend();
         observer?.disconnect(); cancelAnimationFrame(measureFrame);
         settingsRevision = actions.playground?.display?.revision;
@@ -702,10 +702,12 @@ export function createTheatrePanel(ctx, state, actions) {
     async function selectInPlugin(item) {
         if (!state.settings.enabled || !actions.playground || !await canLeave()) return;
         const view = getPlayView();
-        if (!await view.fillFromEntry(item)) return;
+        const result = await view.fillFromEntry(item);
+        if (!result) return;
         if (playRoute !== 'play') { chatView?.deactivate(); chatActive = false; chatReturns.length = 0; playRoute = 'play'; }
         showScope('play');
-        view.focusInput();
+        if (result.choosing) view.focusPicker();
+        else view.focusInput();
     }
     function brandHeader() {
         const brand = element('header', undefined, 'tea-brand'), name = element('div');
